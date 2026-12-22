@@ -1,0 +1,23 @@
+# Runtime data: config, TFTP root, large OS images, TempOS overlays / iSCSI disks
+/data/
+
+# Extracted initrd working tree (build artifact, several hundred MB)
+/.tmpos/
+
+# Logs and pid files
+*.log
+*.pid
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*~

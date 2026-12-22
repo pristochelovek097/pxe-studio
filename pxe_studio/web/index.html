@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PXE Studio — Legacy BIOS PXE-сервер</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app" class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M8 8l2.5 2L8 12M12.5 12H16"/></svg>
+      </div>
+      <div>
+        <div class="brand-name">PXE<span>Studio</span></div>
+        <div class="brand-sub">Legacy BIOS · PXE-сервер</div>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button class="nav-item active" data-tab="hosts">
+        <span class="nav-ico" data-icon="monitor"></span>
+        <span class="nav-label">Компьютеры</span>
+        <span class="badge" id="badge-hosts">0</span>
+      </button>
+      <button class="nav-item" data-tab="firmware">
+        <span class="nav-ico" data-icon="cpu"></span>
+        <span class="nav-label">Прошивка</span>
+        <span class="nav-warn hidden" id="badge-fw-warn" title="Прошивка не установлена">!</span>
+      </button>
+      <button class="nav-item" data-tab="entries">
+        <span class="nav-ico" data-icon="list"></span>
+        <span class="nav-label">Загрузочные записи</span>
+        <span class="badge" id="badge-entries">0</span>
+      </button>
+      <button class="nav-item" data-tab="files">
+        <span class="nav-ico" data-icon="folder"></span>
+        <span class="nav-label">Файлы</span>
+        <span class="badge" id="badge-files">0</span>
+      </button>
+      <button class="nav-item" data-tab="logs">
+        <span class="nav-ico" data-icon="terminal"></span>
+        <span class="nav-label">Журнал</span>
+        <span class="live-dot" title="Обновляется в реальном времени"></span>
+      </button>
+      <button class="nav-item" data-tab="settings">
+        <span class="nav-ico" data-icon="sliders"></span>
+        <span class="nav-label">Настройки</span>
+      </button>
+    </nav>
+
+    <div class="side-status" id="side-status"></div>
+    <div class="side-foot">PXE Studio <span id="side-version"></span></div>
+  </aside>
+
+  <div class="main-wrap">
+    <header class="topbar">
+      <div class="topbar-title" id="topbar-title">Компьютеры</div>
+      <div class="topbar-status" id="topbar-status"></div>
+    </header>
+    <div id="warnings" class="warnings"></div>
+    <main class="content">
+      <section class="tab" id="tab-hosts"></section>
+      <section class="tab hidden" id="tab-firmware"></section>
+      <section class="tab hidden" id="tab-entries"></section>
+      <section class="tab hidden" id="tab-files"></section>
+      <section class="tab hidden" id="tab-logs"></section>
+      <section class="tab hidden" id="tab-settings"></section>
+    </main>
+  </div>
+</div>
+
+<div id="drop-overlay" class="drop-overlay hidden">
+  <div class="drop-overlay-box">
+    <div class="drop-overlay-ico" data-icon="upload"></div>
+    <div class="drop-overlay-title">Отпустите файлы</div>
+    <div class="drop-overlay-sub">Они попадут в корень TFTP и станут доступны для загрузки</div>
+  </div>
+</div>
+
+<div id="modal-root" class="modal-root hidden"></div>
+<div id="toasts" class="toasts"></div>
+<input type="file" id="global-file-input" hidden multiple>
+<input type="file" id="fw-file-input" hidden>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
