@@ -10,7 +10,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import firmware, tempos
+from . import firmware, sandbox, tempos
 from .app import App, fmt_size
 from .bootmenu import FIRMWARES
 
@@ -552,6 +552,64 @@ class Handler(BaseHTTPRequestHandler):
                 app.netconsole.clear()
             app.bump()
             return self._json({"ok": True, "state": app.snapshot()})
+
+        # --- browser VM sandbox --------------------------------------
+        if path == "/api/sandbox/start" and method == "POST":
+            data = self._read_json()
+            try:
+                app.sandbox.start(str(data.get("entry_id") or ""), int(data.get("mem_mb") or 0))
+            except (sandbox.SandboxError, ValueError) as e:
+                raise ApiError(400, str(e))
+            return self._json({"ok": True, "state": app.snapshot()})
+
+        if path == "/api/sandbox/stop" and method == "POST":
+            self._read_json()
+            app.sandbox.stop()
+            return self._json({"ok": True, "state": app.snapshot()})
+
+        if path == "/api/sandbox/reset" and method == "POST":
+            self._read_json()
+            try:
+                app.sandbox.reset()
+            except (sandbox.SandboxError, ValueError) as e:
+                raise ApiError(400, str(e))
+            return self._json({"ok": True, "state": app.snapshot()})
+
+        if path == "/api/sandbox/key" and method == "POST":
+            data = self._read_json()
+            try:
+                app.sandbox.send_key(str(data.get("code") or ""), str(data.get("key") or ""), data.get("mods") or [])
+            except (sandbox.SandboxError, ValueError) as e:
+                raise ApiError(400, str(e))
+            return self._json({"ok": True})
+
+        if path == "/api/sandbox/mouse" and method == "POST":
+            data = self._read_json()
+            try:
+                app.sandbox.mouse(str(data.get("action") or "click"), data.get("x", 0.5), data.get("y", 0.5),
+                                  str(data.get("button") or "left"))
+            except (sandbox.SandboxError, ValueError) as e:
+                raise ApiError(400, str(e))
+            return self._json({"ok": True})
+
+        if method in ("GET", "HEAD") and path == "/api/sandbox/screen":
+            try:
+                png, w, h = app.sandbox.screen_png()
+            except (sandbox.SandboxError, ValueError) as e:
+                raise ApiError(400, str(e))
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.send_header("Cache-Control", "no-store, max-age=0")
+            self.send_header("X-Sandbox-Width", str(w))
+            self.send_header("X-Sandbox-Height", str(h))
+            self.end_headers()
+            if method != "HEAD":
+                try:
+                    self.wfile.write(png)
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True
+            return
 
         if path == "/api/scan" and method == "POST":
             self._read_json()

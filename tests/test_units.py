@@ -616,5 +616,41 @@ class TestTFTP(unittest.TestCase):
         self.assertIn(b"timeout\x002\x00", res[2])
 
 
+
+class TestSandboxHelpers(unittest.TestCase):
+    def test_ppm_to_png(self):
+        from pxe_studio import sandbox
+        pix = bytes([255, 0, 0, 0, 255, 0, 0, 0, 255, 10, 20, 30])
+        ppm = b"P6\n# QEMU screendump\n2 2\n255\n" + pix
+        w, h, got = sandbox.parse_ppm(ppm)
+        self.assertEqual((w, h), (2, 2))
+        self.assertEqual(got, pix)
+        png = sandbox.ppm_to_png(ppm)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(png[12:16], b"IHDR")
+        self.assertEqual(struct.unpack(">II", png[16:24]), (2, 2))
+        self.assertIn(b"IDAT", png)
+        self.assertTrue(png.endswith(b"IEND\xaeB`\x82"))
+
+    def test_bad_ppm(self):
+        from pxe_studio import sandbox
+        for raw in (b"P3\n1 1\n255\n", b"P6\n0 0\n255\n", b"P6\n2 2\n255\nshort"):
+            with self.assertRaises(ValueError):
+                sandbox.parse_ppm(raw)
+
+    def test_resolve_keys(self):
+        from pxe_studio import sandbox
+        self.assertEqual(sandbox.resolve_key("KeyA", "a", []), ([], "a"))
+        self.assertEqual(sandbox.resolve_key("KeyA", "A", ["shift"]), (["shift"], "a"))
+        self.assertEqual(sandbox.resolve_key("Digit1", "!", ["shift"]), (["shift"], "1"))
+        self.assertEqual(sandbox.resolve_key("Enter", "Enter", []), ([], "ret"))
+        self.assertEqual(sandbox.resolve_key("Numpad5", "5", []), ([], "kp_5"))
+        self.assertEqual(sandbox.resolve_key("ArrowLeft", "ArrowLeft", []), ([], "left"))
+        self.assertEqual(sandbox.resolve_key("", "?", []), (["shift"], "slash"))
+        self.assertEqual(sandbox.resolve_key("KeyC", "c", ["ctrl"]), (["ctrl"], "c"))
+        self.assertEqual(sandbox.resolve_key("ShiftLeft", "Shift", ["shift"]), ([], ""))
+        with self.assertRaises(sandbox.SandboxError):
+            sandbox.resolve_key("", "я", [])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

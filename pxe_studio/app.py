@@ -17,7 +17,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from . import __version__, bootmenu, firmware, iscsi, netconsole, netutil, tempos
+from . import __version__, bootmenu, firmware, iscsi, netconsole, netutil, sandbox, tempos
 from .bootmenu import FIRMWARES, FIRMWARE_ORDER
 from .dhcp import DHCPCore, DHCPService
 from .tftp import TFTPServer
@@ -183,6 +183,7 @@ class App:
             self.add_log("system", f"Netconsole-приёмник запущен на UDP-порту {self.netconsole.bound_port}", bump=False)
         else:
             self.add_log("error", f"Netconsole не запущен: {self.netconsole.error}", bump=False)
+        self.sandbox = sandbox.SandboxManager(self)
 
     # ------------------------------------------------------------------
     # config
@@ -438,6 +439,11 @@ class App:
 
     def stop(self) -> None:
         self._stopped = True
+        if getattr(self, "sandbox", None) is not None:
+            try:
+                self.sandbox.stop()
+            except Exception:
+                pass
         if getattr(self, "netconsole", None) is not None:
             try:
                 self.netconsole.stop()
@@ -1403,6 +1409,7 @@ class App:
                 "lines": self.netconsole.snapshot() if getattr(self, "netconsole", None) else [],
             },
             "tempos": self._tempos_snapshot(),
+            "sandbox": self.sandbox.status() if getattr(self, "sandbox", None) is not None else {"running": False},
             "limits": {"http_port": self.http_port},
         }
 

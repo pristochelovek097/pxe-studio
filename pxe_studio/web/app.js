@@ -42,6 +42,9 @@
     server: '<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/>',
     link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
     image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
+    play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+    expand: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
+    mouse: '<rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 6v4"/>',
   };
   const icon = (name, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
@@ -71,7 +74,7 @@
   let modalKind = null;
   let spinners = {}; // generic per-action busy flags
 
-  const TAB_TITLES = { hosts: 'Компьютеры', firmware: 'Прошивка', entries: 'Загрузочные записи', files: 'Файлы', logs: 'Журнал', settings: 'Настройки' };
+  const TAB_TITLES = { hosts: 'Компьютеры', firmware: 'Прошивка', entries: 'Загрузочные записи', files: 'Файлы', playground: 'Песочница', logs: 'Журнал', settings: 'Настройки' };
   const MODE_NAMES = { proxy: 'proxyDHCP', full: 'Полный DHCP', discovery: 'Обнаружение' };
   const FW_ICONS = { ipxe: 'zap', pxelinux: 'terminal', grub2: 'cpu' };
 
@@ -222,6 +225,7 @@
     else if (tab === 'firmware') renderFirmware();
     else if (tab === 'entries') renderEntries();
     else if (tab === 'files') renderFiles();
+    else if (tab === 'playground') renderSandbox();
     else if (tab === 'logs') renderLogs();
     else if (tab === 'settings') renderSettings();
   }
@@ -1100,6 +1104,311 @@
     } catch (e) {
       toast(e.message, 'error');
     }
+  }
+
+  // ---------------------------------------------------------------------
+  // PLAYGROUND — virtual PC in the browser (QEMU + QMP screen stream)
+  // ---------------------------------------------------------------------
+  let sbLoopActive = false;
+  let sbLoopAgain = false;
+  let sbDrag = null;
+  let sbLastMove = 0;
+
+  function renderSandbox() {
+    const root = $('#tab-playground');
+    if (!root) return;
+    const sb = S.sandbox || {};
+    if (!root.dataset.ready) {
+      const memOpts = [[1536, '1,5 ГБ'], [2304, '2,25 ГБ (рекомендуется)'], [3072, '3 ГБ'], [4096, '4 ГБ']]
+        .map(([v, l]) => `<option value="${v}" ${v === 2304 ? 'selected' : ''}>${l}</option>`).join('');
+      root.innerHTML = `
+        <div class="section-head">
+          <div>
+            <h1>Песочница в браузере</h1>
+            <p>Виртуальный ПК на KVM/QEMU прямо в интерфейсе: выбранная Linux-запись запускается с теми же ядром, initrd и HTTP-раздачей, что и у сетевых клиентов. Экран транслируется в браузер, клавиатура и мышь передаются в гостя.</p>
+          </div>
+          <div class="actions"><span class="chip" id="sandbox-state-chip"><span class="ss-dot err"></span>выключен</span></div>
+        </div>
+        <div class="sandbox-grid">
+          <div class="card sandbox-card">
+            <div class="sandbox-screen-wrap" id="sandbox-screen-wrap" tabindex="0" aria-label="Экран виртуального ПК">
+              <img id="sandbox-screen" class="sandbox-screen hidden" alt="Экран виртуального ПК" draggable="false">
+              <div class="sandbox-placeholder" id="sandbox-placeholder">
+                <div class="sandbox-ph-ico">${icon('play', 'ico-lg')}</div>
+                <h3 id="sandbox-ph-title">Виртуальный ПК выключен</h3>
+                <p id="sandbox-ph-text">Выберите систему справа и нажмите «Запустить». Загрузка TempOS занимает около минуты, изменения сохраняются в отдельном образе песочницы на сервере.</p>
+              </div>
+            </div>
+            <div class="sandbox-screen-bar">
+              <span class="hint" id="sandbox-res">Экран: —</span>
+              <span class="hint" id="sandbox-focus-hint">Кликните по экрану, чтобы печатать и управлять мышью</span>
+              <button type="button" class="btn btn-sm btn-ghost" id="sandbox-fullscreen">${icon('expand', 'ico ico-sm')} Во весь экран</button>
+            </div>
+          </div>
+          <div class="card sandbox-side">
+            <div class="field">
+              <label for="sandbox-entry">Система для запуска</label>
+              <select id="sandbox-entry"></select>
+            </div>
+            <div class="field">
+              <label for="sandbox-mem">Оперативная память</label>
+              <select id="sandbox-mem">${memOpts}</select>
+            </div>
+            <div class="sandbox-buttons">
+              <button type="button" class="btn btn-primary" id="sandbox-start">${icon('play')} Запустить</button>
+              <button type="button" class="btn" id="sandbox-reset" disabled>${icon('refresh')} Перезагрузить</button>
+              <button type="button" class="btn btn-danger" id="sandbox-stop" disabled>${icon('x')} Остановить</button>
+            </div>
+            <div class="callout info">${icon('info')}<div>Гость выходит в сеть через встроенный NAT QEMU и видит сервер как <code>10.0.2.2</code> — HTTP, NFS-overlay и iSCSI работают без настройки моста. Нужен <code>qemu-system-x86_64</code>; при наличии <code>/dev/kvm</code> используется аппаратное ускорение.</div></div>
+            <div class="callout error hidden" id="sandbox-error">${icon('alert')}<div></div></div>
+          </div>
+        </div>`;
+      root.dataset.ready = '1';
+      wireSandbox(root);
+    }
+
+    const entries = (S.entries || []).filter((e) => e.type === 'linux' && e.enabled && e.kernel && e.initrd);
+    const sig = entries.map((e) => e.id + '\u0000' + e.title).join('\u0001');
+    const sel = $('#sandbox-entry', root);
+    if (sel && sel.dataset.sig !== sig) {
+      const prev = sel.value;
+      sel.innerHTML = entries.length
+        ? entries.map((e) => `<option value="${esc(e.id)}">${esc(e.title)}</option>`).join('')
+        : '<option value="">Нет включённых Linux-записей</option>';
+      sel.dataset.sig = sig;
+      const want = (sb.running && sb.entry_id) ? sb.entry_id : (prev || S.config.tempos_entry_id || (entries[0] && entries[0].id) || '');
+      if (want && entries.some((e) => e.id === want)) sel.value = want;
+    }
+
+    const running = !!sb.running;
+    const chip = $('#sandbox-state-chip', root);
+    if (chip) {
+      chip.innerHTML = running
+        ? `<span class="ss-dot ok"></span>работает${sb.entry_title ? ' · ' + esc(sb.entry_title) : ''}`
+        : sb.error ? '<span class="ss-dot err"></span>ошибка' : '<span class="ss-dot err"></span>выключен';
+    }
+    const startBtn = $('#sandbox-start', root);
+    const resetBtn = $('#sandbox-reset', root);
+    const stopBtn = $('#sandbox-stop', root);
+    const memSel = $('#sandbox-mem', root);
+    if (startBtn) {
+      startBtn.disabled = running || !entries.length || sb.available === false;
+      startBtn.title = sb.available === false ? 'QEMU не установлен на сервере' : '';
+    }
+    if (resetBtn) resetBtn.disabled = !running;
+    if (stopBtn) stopBtn.disabled = !running;
+    if (sel) sel.disabled = running || !entries.length;
+    if (memSel) {
+      memSel.disabled = running;
+      if (running && sb.mem_mb && Array.from(memSel.options).some((o) => o.value === String(sb.mem_mb))) memSel.value = String(sb.mem_mb);
+    }
+    const errBox = $('#sandbox-error', root);
+    if (errBox) {
+      errBox.classList.toggle('hidden', !sb.error);
+      const txt = errBox.querySelector('div:last-child');
+      if (txt) txt.textContent = sb.error || '';
+    }
+
+    const img = $('#sandbox-screen', root);
+    const ph = $('#sandbox-placeholder', root);
+    const res = $('#sandbox-res', root);
+    if (running) {
+      if (img && img.getAttribute('src')) {
+        img.classList.remove('hidden');
+        if (ph) ph.classList.add('hidden');
+      } else {
+        if (img) img.classList.add('hidden');
+        if (ph) ph.classList.remove('hidden');
+        const t = $('#sandbox-ph-title', root);
+        const p = $('#sandbox-ph-text', root);
+        if (t) t.textContent = 'Загрузка…';
+        if (p) p.textContent = 'QEMU запускает виртуальный ПК. Первый кадр появится через несколько секунд.';
+      }
+      ensureSandboxLoop();
+    } else {
+      if (img) { img.classList.add('hidden'); img.removeAttribute('src'); }
+      if (ph) {
+        ph.classList.remove('hidden');
+        const t = $('#sandbox-ph-title', root);
+        const p = $('#sandbox-ph-text', root);
+        if (t) t.textContent = sb.error ? 'Виртуальный ПК не запущен' : 'Виртуальный ПК выключен';
+        if (p) p.textContent = sb.error
+          ? 'Подробности ошибки — в блоке справа. Можно выбрать другую запись или повторить запуск.'
+          : 'Выберите систему справа и нажмите «Запустить». Загрузка TempOS занимает около минуты, изменения сохраняются в отдельном образе песочницы на сервере.';
+      }
+      if (res) res.textContent = 'Экран: —';
+    }
+  }
+
+  function ensureSandboxLoop() {
+    if (sbLoopActive) { sbLoopAgain = true; return; }
+    sbLoopActive = true;
+    sbLoopAgain = false;
+    sandboxFrameLoop()
+      .catch(() => {})
+      .finally(() => {
+        sbLoopActive = false;
+        if (sbLoopAgain) {
+          sbLoopAgain = false;
+          if (S && S.sandbox && S.sandbox.running && tab === 'playground') ensureSandboxLoop();
+        }
+      });
+  }
+
+  async function sandboxFrameLoop() {
+    while (S && S.sandbox && S.sandbox.running && tab === 'playground') {
+      const img = $('#sandbox-screen');
+      if (!img) break;
+      let resp;
+      try {
+        resp = await fetch('/api/sandbox/screen?t=' + Date.now(), { cache: 'no-store' });
+      } catch (e) {
+        await new Promise((r) => setTimeout(r, 900));
+        continue;
+      }
+      if (!resp.ok) {
+        try {
+          const r = await fetch('/api/state', { cache: 'no-store' });
+          if (r.ok) { applyState(await r.json(), false); if (tab === 'playground') renderSandbox(); }
+        } catch (e) { /* ignore */ }
+        break;
+      }
+      let blob;
+      try { blob = await resp.blob(); } catch (e) { break; }
+      if (!(S && S.sandbox && S.sandbox.running && tab === 'playground')) break;
+      const url = URL.createObjectURL(blob);
+      img.src = url;
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 2500);
+      await new Promise((r) => setTimeout(r, 320));
+    }
+  }
+
+  function wireSandbox(root) {
+    const wrap = $('#sandbox-screen-wrap', root);
+    const img = $('#sandbox-screen', root);
+
+    if (img) {
+      img.addEventListener('load', () => {
+        if (!(S && S.sandbox && S.sandbox.running)) return;
+        img.classList.remove('hidden');
+        const ph = $('#sandbox-placeholder', root);
+        if (ph) ph.classList.add('hidden');
+        const res = $('#sandbox-res', root);
+        if (res) res.textContent = `Экран: ${img.naturalWidth}×${img.naturalHeight}`;
+      });
+    }
+
+    const startBtn = $('#sandbox-start', root);
+    if (startBtn) startBtn.addEventListener('click', async () => {
+      const entrySel = $('#sandbox-entry', root);
+      const memSel = $('#sandbox-mem', root);
+      const entry_id = entrySel ? entrySel.value : '';
+      const mem_mb = memSel ? Number(memSel.value) : 2304;
+      if (!entry_id) { toast('Нет доступной Linux-записи для запуска', 'error'); return; }
+      startBtn.disabled = true;
+      try {
+        await api('POST', '/api/sandbox/start', { entry_id, mem_mb });
+        toast('Виртуальный ПК запускается…', 'success');
+        renderTab();
+        if (wrap) wrap.focus();
+      } catch (e) {
+        toast(e.message, 'error');
+        renderTab();
+      }
+    });
+
+    const stopBtn = $('#sandbox-stop', root);
+    if (stopBtn) stopBtn.addEventListener('click', async () => {
+      stopBtn.disabled = true;
+      try {
+        await api('POST', '/api/sandbox/stop', {});
+        toast('Виртуальный ПК остановлен', 'success');
+        renderTab();
+      } catch (e) { toast(e.message, 'error'); renderTab(); }
+    });
+
+    const resetBtn = $('#sandbox-reset', root);
+    if (resetBtn) resetBtn.addEventListener('click', async () => {
+      resetBtn.disabled = true;
+      try {
+        await api('POST', '/api/sandbox/reset', {});
+        toast('Виртуальный ПК перезагружается', 'success');
+        renderTab();
+        if (wrap) wrap.focus();
+      } catch (e) { toast(e.message, 'error'); renderTab(); }
+    });
+
+    const fsBtn = $('#sandbox-fullscreen', root);
+    if (fsBtn && wrap) fsBtn.addEventListener('click', async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await wrap.requestFullscreen();
+        wrap.focus();
+      } catch (e) { toast('Полноэкранный режим недоступен', 'error'); }
+    });
+    if (wrap) {
+      document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement === wrap) wrap.focus(); });
+    }
+
+    if (!wrap) return;
+
+    wrap.addEventListener('keydown', (ev) => {
+      if (!(S && S.sandbox && S.sandbox.running)) return;
+      const mods = [];
+      if (ev.ctrlKey) mods.push('ctrl');
+      if (ev.altKey) mods.push('alt');
+      if (ev.shiftKey) mods.push('shift');
+      if (ev.metaKey) mods.push('meta_l');
+      if (['Shift', 'Control', 'Alt', 'Meta', 'OS'].includes(ev.key)) { ev.preventDefault(); return; }
+      ev.preventDefault();
+      api('POST', '/api/sandbox/key', { code: ev.code || '', key: ev.key || '', mods }).catch(() => {});
+    });
+
+    const coords = (ev) => {
+      const r = img ? img.getBoundingClientRect() : wrap.getBoundingClientRect();
+      return {
+        x: r.width ? Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) : 0.5,
+        y: r.height ? Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height)) : 0.5,
+      };
+    };
+    const sendMouse = (body) => api('POST', '/api/sandbox/mouse', body).catch(() => {});
+    const buttons = ['left', 'middle', 'right'];
+
+    wrap.addEventListener('pointerdown', (ev) => {
+      if (!(S && S.sandbox && S.sandbox.running)) return;
+      wrap.focus();
+      if (ev.target !== img) return;
+      ev.preventDefault();
+      const p = coords(ev);
+      const button = buttons[ev.button] || 'left';
+      sbDrag = { pointerId: ev.pointerId, button };
+      try { wrap.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      sendMouse({ action: 'down', x: p.x, y: p.y, button });
+    });
+    wrap.addEventListener('pointermove', (ev) => {
+      if (!sbDrag || ev.pointerId !== sbDrag.pointerId) return;
+      const now = Date.now();
+      if (now - sbLastMove < 50) return;
+      sbLastMove = now;
+      const p = coords(ev);
+      sendMouse({ action: 'move', x: p.x, y: p.y });
+    });
+    const endDrag = (ev) => {
+      if (!sbDrag || ev.pointerId !== sbDrag.pointerId) return;
+      const p = coords(ev);
+      const button = sbDrag.button;
+      sbDrag = null;
+      sendMouse({ action: 'up', x: p.x, y: p.y, button });
+    };
+    wrap.addEventListener('pointerup', endDrag);
+    wrap.addEventListener('pointercancel', endDrag);
+    wrap.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    wrap.addEventListener('wheel', (ev) => {
+      if (!(S && S.sandbox && S.sandbox.running)) return;
+      ev.preventDefault();
+      const p = coords(ev);
+      sendMouse({ action: 'wheel', x: p.x, y: p.y, button: ev.deltaY < 0 ? 'wheel-up' : 'wheel-down' });
+    }, { passive: false });
   }
 
   // ---------------------------------------------------------------------

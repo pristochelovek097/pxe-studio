@@ -3,13 +3,14 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?logo=python&logoColor=white)](https://www.python.org/)
 [![Stdlib only](https://img.shields.io/badge/dependencies-none-2ea44f)](#быстрый-старт)
 [![Platform](https://img.shields.io/badge/PXE-Legacy%20BIOS%20%2B%20UEFI%20x86__64-0b7285)](#uefi-x86_64-и-переключатель-bios--uefi)
-[![Tests](https://img.shields.io/badge/tests-32%2F32-success)](#тесты)
+[![Tests](https://img.shields.io/badge/tests-35%2F35-success)](#тесты)
 
 PXE-сервер с веб-интерфейсом на русском языке для **Legacy BIOS и UEFI x86_64**:
 iPXE / PXELINUX / GRUB 2, меню загрузки, DHCP/proxyDHCP, TFTP, HTTP, NAT,
 **Gentoo Live**, **автоустановка Gentoo**, **TempOS** (диск не трогается, данные на сервере),
 **сетевой SSD по iSCSI** с CoW-снапшотами, **облачный режим со сбросом через час**,
-**wimboot для Windows**, **CHAP**, **профили хостов** и **netconsole** в реальном времени.
+**wimboot для Windows**, **CHAP**, **профили хостов**, **netconsole** в реальном времени
+и **песочница в браузере** — виртуальный ПК на QEMU/KVM прямо в веб-интерфейсе.
 
 Написано на чистом Python 3 (только стандартная библиотека), без внешних зависимостей.
 В `vendor/` лежат загрузчики (iPXE BIOS/UEFI, SYSLINUX 6.03, GRUB 2 BIOS/UEFI, wimboot).
@@ -28,6 +29,7 @@ iPXE / PXELINUX / GRUB 2, меню загрузки, DHCP/proxyDHCP, TFTP, HTTP,
 - [Gentoo Live, автоустановка и UEFI](#как-загрузить-gentoo-по-сети-уже-готово)
 - [TempOS, сетевой SSD (iSCSI), CoW, облако, другие ОС](#tempOS--попробовать-систему-не-трогая-диск)
 - [Windows wimboot, профили хостов, netconsole](#установка-windows-по-сети-wimboot--sanhook-iscsi)
+- [Песочница: виртуальный ПК в браузере](#песочница-виртуальный-пк-в-браузере)
 - [Веб-интерфейс, файлы, API, безопасность, тесты](#веб-интерфейс)
 - [CHANGELOG.md](CHANGELOG.md)
 
@@ -53,6 +55,11 @@ initrd Gentoo), `gentoo-image.squashfs`, `stage3-amd64-openrc.tar.xz`,
 `gentoo-install-initramfs.img`; для wimboot — `boot.wim`, `BCD`, `boot.sdi`, `bootmgr`.
 Загрузчики (`undionly.kpxe`, `pxelinux.0`, `ipxe.efi`, `grubx64.efi`, `wimboot`)
 устанавливаются кнопкой «Установить» в разделе «Прошивка» из `vendor/`.
+
+Для **песочницы** в браузере нужен `qemu-system-x86_64` (например, пакет
+`qemu-system-x86_64` / `qemu-kvm`); доступ к `/dev/kvm` даёт аппаратное ускорение,
+без него QEMU работает в режиме TCG (медленнее). Песочница не обязательна для
+остальных функций сервера.
 
 Откройте в браузере: **http://127.0.0.1:8081/** (или `http://<IP-сервера>:8081/`
 с другого компьютера).
@@ -387,6 +394,40 @@ boot
   На клиенте добавьте в cmdline:
   `netconsole=6666@<IP-клиента>/<iface>,6666@<IP-сервера>/<MAC-сервера>`.
 
+### Песочница: виртуальный ПК в браузере
+
+В меню слева появился раздел **«Песочница»** — это полноценный виртуальный ПК на
+QEMU/KVM, экран которого транслируется прямо в веб-интерфейс (без VNC и сторонних
+клиентов):
+
+* **Запуск в один клик.** Выберите любую включённую Linux-запись (TempOS, Gentoo Live
+  или профиль другой ОС), объём памяти (1,5–4 ГБ) и нажмите «Запустить». QEMU грузит
+  то же ядро и initrd напрямую из TFTP-корня с тем же cmdline, что и сетевые клиенты;
+  `{http}`/`{server}`/`{port}` автоматически заменяются на `10.0.2.2:<порт сервера>`.
+* **Изолированная сеть QEMU (slirp).** Гость выходит наружу через встроенный NAT и
+  видит сервер как `10.0.2.2`, поэтому HTTP-раздача, NFS-overlay TempOS и iSCSI-цель
+  работают без моста и без изменения настроек `enp1s0`. У песочницы **свой MAC
+  `52:54:00:53:41:4e`** и свой overlay в `data/tempos/` — реальные компьютеры и их
+  данные не затрагиваются.
+* **Экран в реальном времени.** Сервер через QMP снимает framebuffer QEMU
+  (`screendump`), конвертирует PPM → PNG на чистом Python (zlib) и отдаёт кадры с
+  частотой ~3 к/с; в интерфейсе видны разрешение и статус ВМ.
+* **Клавиатура и мышь.** Кликните по экрану — фокус перейдёт виртуальному ПК.
+  Ввод передаётся по физическим кодам клавиш (`KeyboardEvent.code` → QKeyCode QEMU),
+  поэтому работает при любой раскладке хоста; поддерживаются Ctrl/Alt/Shift/Meta,
+  стрелки, F1–F12, Numpad, Delete/Home/End/PgUp/PgDn, Tab, Enter.
+  Мышь — USB-планшет (`usb-tablet`) с абсолютными координатами: клики, правая кнопка,
+  перетаскивание и колесо. Кнопка «Во весь экран» разворачивает экран ВМ.
+* **Управление ВМ.** «Перезагрузить» (QMP `system_reset`), «Остановить» (корректный
+  `quit` QEMU), при остановке сервера ВМ также завершается. Песочница одна на сервер;
+  при повторном запуске предыдущая ВМ останавливается.
+* **Требования.** `qemu-system-x86_64` в `PATH`; `/dev/kvm` — для KVM (иначе TCG).
+  В `data/sandbox/` хранятся QMP-сокет и лог QEMU (`qemu.log`).
+* **API:** `POST /api/sandbox/start` (`entry_id`, `mem_mb`), `POST /api/sandbox/stop`,
+  `POST /api/sandbox/reset`, `POST /api/sandbox/key` (`code`, `key`, `mods`),
+  `POST /api/sandbox/mouse` (`action`, `x`, `y`, `button`), `GET /api/sandbox/screen`
+  (PNG), статус — в `GET /api/state` → `sandbox`.
+
 ### Почему «VGA-разрешение» и как его поднять
 
 В ядре Gentoo Live (`gentoo-kernel`) нет DRM/KMS-драйверов (`CONFIG_DRM` не включён) — только
@@ -555,6 +596,11 @@ pxe-studio/
 | POST | `/api/firmware/install` | `{"id": "..."}` — установить загрузчик |
 | PUT | `/api/firmware/upload?id=ipxe\|pxelinux` | ручная загрузка загрузчика (сырые байты) |
 | POST | `/api/settings` | изменить настройки: `mode`, `interface`, `iface_ip` (CIDR для назначения на интерфейс), `menu_timeout`, `default_entry`, `pool` (перезапускает DHCP/TFTP) |
+| POST | `/api/sandbox/start` | `{"entry_id": "...", "mem_mb": 2304}` — запустить виртуальный ПК в песочнице |
+| POST | `/api/sandbox/stop` / `/api/sandbox/reset` | остановить / перезагрузить песочницу |
+| POST | `/api/sandbox/key` | `{"code": "KeyA", "key": "a", "mods": ["ctrl"]}` — клавиша в ВМ |
+| POST | `/api/sandbox/mouse` | `{"action": "click", "x": 0.5, "y": 0.5, "button": "left"}` — мышь в ВМ |
+| GET | `/api/sandbox/screen` | текущий кадр экрана ВМ (PNG) |
 | POST | `/api/scan` | активный ARP-скан (нужен root) |
 | POST | `/api/wol` | `{"mac": "..."}` — Wake-on-LAN |
 | POST | `/api/logs/clear` | очистить журнал |
@@ -579,8 +625,12 @@ pxe-studio/
   `--host 127.0.0.1` (тогда клиенты не смогут скачивать файлы по HTTP для iPXE).
 * TFTP отдаёт файлы только из корня `data/tftp` (защита от path traversal и
   символических ссылок), запись по TFTP запрещена.
-* DHCP не отвечает на запросы UEFI-клиентов и (в proxy-режиме) на обычные запросы
-  не-PXE клиентов.
+* DHCP не отвечает на запросы клиентов, отфильтрованных переключателем платформы
+  (например, Legacy BIOS при режиме «Только UEFI»), и (в proxy-режиме) на обычные
+  запросы не-PXE клиентов.
+* Песочница запускает только Linux-записи из конфигурации через QEMU с изолированной
+  user-mode сетью; доступа к файлам хоста у гостя нет. API, как и остальной интерфейс,
+  без аутентификации — не публикуйте порт 8081 в недоверенную сеть.
 
 ---
 
@@ -594,8 +644,10 @@ python3 -m unittest discover -s tests -v
 ```
 
 Покрыты: генераторы меню и транслитерация, DHCPCore (proxyDHCP 67/4011, полный DHCP:
-offer/ack/nak/release/decline/inform/relay, UEFI-skip, iPXE user-class, истечение аренды),
-TFTP (скачивание, blksize/tsize, fallback `pxelinux.cfg/*`, защита от traversal).
+offer/ack/nak/release/decline/inform/relay, UEFI/IPXE, переключатель платформ,
+истечение аренды), TFTP (скачивание, blksize/tsize, fallback `pxelinux.cfg/*`, защита от
+traversal), песочница (PPM→PNG чистым Python, валидация изображений, раскладка
+клавиш/модификаторов QKeyCode).
 
 Интеграционная загрузка в QEMU (Legacy BIOS, реальное ядро Alpine по сети) внутри
 изолированного network namespace — нужен root в `unshare` (на обычной машине работает
