@@ -833,5 +833,135 @@ class TestRtosHelpers(unittest.TestCase):
             st2 = mgr.status()
             self.assertEqual(st2["serial"], [])
 
+class CliTests(unittest.TestCase):
+    """Portable CLI: init, files, entries, firmware and menu generation."""
+
+    def run_cli(self, *args):
+        import contextlib
+        import io
+        from pxe_studio import cli
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(list(args))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_parse_pool_shorthand(self):
+        from pxe_studio.cli import _parse_pool
+
+        self.assertEqual(_parse_pool("192.168.10.100-200"), ("192.168.10.100", "192.168.10.200"))
+        self.assertEqual(_parse_pool("10.0.0.50 - 10.0.0.60"), ("10.0.0.50", "10.0.0.60"))
+        with self.assertRaises(ValueError):
+            _parse_pool("not-a-pool")
+        with self.assertRaises(ValueError):
+            _parse_pool("10.0.0.60-50")
+
+    def test_init_entries_files_and_menu(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as td:
+            data = str(Path(td) / "data")
+
+            rc, out, err = self.run_cli("--data-dir", data, "init", "--mode", "proxy")
+            self.assertEqual(rc, 0, err)
+            self.assertTrue((Path(data) / "config.json").is_file())
+            # Bundled bootloader firmware is installed offline during init.
+            self.assertTrue((Path(data) / "tftp" / "undionly.kpxe").is_file())
+            self.assertTrue((Path(data) / "tftp" / "ipxe.efi").is_file())
+
+            src = Path(td) / "vmlinuz"
+            src.write_bytes(b"KERNEL")
+            rc, out, err = self.run_cli("--data-dir", data, "files", "add", str(src), "--name", "vmlinuz")
+            self.assertEqual(rc, 0, err)
+            self.assertIn("vmlinuz", out)
+
+            rc, out, err = self.run_cli("--data-dir", data, "files", "list")
+            self.assertEqual(rc, 0, err)
+            self.assertIn("vmlinuz", out)
+
+            rc, out, err = self.run_cli(
+                "--data-dir", data, "entries", "add", "linux",
+                "--title", "Debian Live", "--kernel", "vmlinuz", "--cmdline", "ip=dhcp console=ttyS0",
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertIn("Debian Live", out)
+            rc, out, err = self.run_cli("--data-dir", data, "entries", "add", "local", "--title", "Disk")
+            self.assertEqual(rc, 0, err)
+            cfg = json.loads((Path(data) / "config.json").read_text(encoding="utf-8"))
+            linux = next(e for e in cfg["entries"] if e["title"] == "Debian Live")
+            local = next(e for e in cfg["entries"] if e["title"] == "Disk")
+            self.assertEqual(linux["type"], "linux")
+            self.assertEqual(linux["cmdline"], "ip=dhcp console=ttyS0")
+
+            # Unique id prefix works for default/remove.
+            rc, out, err = self.run_cli("--data-dir", data, "entries", "default", linux["id"][:5])
+            self.assertEqual(rc, 0, err)
+            rc, out, err = self.run_cli("--data-dir", data, "entries", "disable", local["id"])
+            self.assertEqual(rc, 0, err)
+            rc, out, err = self.run_cli("--data-dir", data, "entries", "disable", "local")
+            self.assertEqual(rc, 0, err)
+
+            rc, out, err = self.run_cli("--data-dir", data, "menu", "--firmware", "ipxe")
+            self.assertEqual(rc, 0, err)
+            self.assertIn("menu PXE Studio", out)
+            self.assertIn("item boot0 Debian Live", out)
+            self.assertIn("kernel http://", out)
+
+            rc, out, err = self.run_cli("--data-dir", data, "firmware", "install", "pxelinux")
+            self.assertEqual(rc, 0, err)
+            self.assertTrue((Path(data) / "tftp" / "pxelinux.0").is_file())
+            rc, out, err = self.run_cli("--data-dir", data, "menu", "--firmware", "pxelinux")
+            self.assertEqual(rc, 0, err)
+            self.assertIn("DEFAULT", out.upper())
+
+            rc, out, err = self.run_cli("--data-dir", data, "status", "--json")
+            self.assertEqual(rc, 0, err)
+            info = json.loads(out)
+            self.assertEqual(info["version"], __import__("pxe_studio").__version__)
+            self.assertEqual(len(info["entries"]), 3)
+            self.assertIn("vmlinuz", [f["name"] for f in info["files"]])
+
+            rc, out, err = self.run_cli("--data-dir", data, "entries", "remove", linux["id"][:5])
+            self.assertEqual(rc, 0, err)
+            self.assertNotIn("Debian Live", (Path(data) / "tftp" / "boot.ipxe").read_text(encoding="utf-8"))
+            rc, out, err = self.run_cli("--data-dir", data, "files", "remove", "vmlinuz")
+            self.assertEqual(rc, 0, err)
+            self.assertFalse((Path(data) / "tftp" / "vmlinuz").exists())
+
+    def test_full_mode_requires_pool(self):
+        with tempfile.TemporaryDirectory() as td:
+            data = str(Path(td) / "data")
+            rc, out, err = self.run_cli("--data-dir", data, "init", "--mode", "full")
+            self.assertEqual(rc, 1)
+            self.assertIn("полного DHCP", err)
+
+    def test_interactive_init_with_fake_interface(self):
+        import json
+        from unittest import mock
+
+        iface = {
+            "name": "fake0", "ip": "", "prefix": 0, "mac": "02:00:00:00:00:01",
+            "is_up": True, "is_wireless": False, "is_default": False,
+            "pool_start": "192.168.100.100", "pool_end": "192.168.100.200",
+        }
+        from pxe_studio import cli
+
+        with tempfile.TemporaryDirectory() as td:
+            data = Path(td) / "data"
+            # interface choice, accept static CIDR, mode 2 (full DHCP), default pool
+            with mock.patch.object(cli.netutil, "list_interfaces", return_value=[iface]), \
+                    mock.patch.object(cli.netutil, "pick_interface", return_value=iface), \
+                    mock.patch("sys.stdin", __import__("io").StringIO("1\n\n2\n\n")):
+                rc, out, err = self.run_cli("--data-dir", str(data), "init", "--interactive")
+            self.assertEqual(rc, 0, err)
+            cfg = json.loads((data / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(cfg["interface"], "fake0")
+            self.assertEqual(cfg["iface_ip"], "192.168.100.1/24")
+            self.assertEqual(cfg["mode"], "full")
+            self.assertEqual(cfg["pool"]["start"], "192.168.100.100")
+            self.assertEqual(cfg["pool"]["end"], "192.168.100.200")
+            self.assertIn("полный DHCP", out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

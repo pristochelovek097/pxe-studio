@@ -124,7 +124,7 @@ def file_category(name: str) -> str:
 
 class App:
     def __init__(self, data_dir: str | os.PathLike, http_port: int = 8081, tftp_port: int = 69,
-                 iscsi_port: int | None = None):
+                 iscsi_port: int | None = None, background: bool = True):
         self.data_dir = Path(data_dir).expanduser().resolve()
         self.tftp_root = self.data_dir / "tftp"
         self.config_path = self.data_dir / "config.json"
@@ -154,15 +154,30 @@ class App:
         self._stopped = False
 
         self.config = self._load_config()
+        self.tempos: tempos.TemposManager | None = None
+        self.iscsi: iscsi.IscsiTargetServer | None = None
+        self.netconsole: netconsole.NetconsoleServer | None = None
+        self.sandbox: sandbox.SandboxManager | None = None
+        self.rtos: rtos.RtosManager | None = None
+        self._cloud_reaper_stop: threading.Event | None = None
+        self._cloud_reaper_thread: threading.Thread | None = None
+        self._iscsi_port = iscsi_port
+        self.regenerate(bump=False)
+        self.add_log("system", f"PXE Studio {__version__} запущен. Данные: {self.data_dir}", bump=False)
+        if background:
+            self.start_background()
+
+    def start_background(self) -> None:
+        """Start optional background services (TempOS, iSCSI, netconsole, RTOS)."""
+        if self.tempos is not None:
+            return
         self.tempos = tempos.TemposManager(self)
-        iscsi_bind_port = int(iscsi_port if iscsi_port is not None else (self.config.get("iscsi_port") or 3260))
+        iscsi_bind_port = int(self._iscsi_port if self._iscsi_port is not None else (self.config.get("iscsi_port") or 3260))
         self.iscsi = iscsi.IscsiTargetServer(
             self.tempos, host="0.0.0.0",
             port=iscsi_bind_port,
             advertise_ip=self.server_ip() or "192.168.100.1",
         )
-        self.regenerate(bump=False)
-        self.add_log("system", f"PXE Studio {__version__} запущен. Данные: {self.data_dir}", bump=False)
         if self.tempos.setup_export():
             self.add_log("system", f"TempOS: NFS-экспорт готов ({self.tempos.dir})", bump=False)
         else:
@@ -243,7 +258,8 @@ class App:
             entry = {"id": self._log_seq, "t": now, "kind": kind, "text": text}
             self.logs.append(entry)
         ts = time.strftime("%H:%M:%S", time.localtime(now))
-        print(f"[{ts}] {kind.upper():<6} {text}", flush=True)
+        if not getattr(self, "_quiet_log", False):
+            print(f"[{ts}] {kind.upper():<6} {text}", flush=True)
         if bump:
             self.bump()
         return entry
@@ -917,7 +933,7 @@ class App:
         self.add_log("config", f"Активная прошивка: {FIRMWARES[fw_id]['name']}")
         self.bump()
 
-    def update_settings(self, data: dict) -> dict:
+    def update_settings(self, data: dict, *, apply_ip: bool = True, restart: bool = True) -> dict:
         with self.lock:
             cfg = copy.deepcopy(self.config)
         if "mode" in data:
@@ -1013,7 +1029,7 @@ class App:
             if sz not in tempos.SSD_SIZES:
                 raise ValueError("Некорректный размер сетевого SSD")
             cfg["tempos_ssd_size"] = sz
-        if assign_ip:
+        if assign_ip and apply_ip:
             ok, err = netutil.ensure_interface_ip(cfg["interface"], cfg["iface_ip"])
             if not ok:
                 raise ValueError(err)
@@ -1022,9 +1038,14 @@ class App:
             self.config = cfg
             self.save_config()
         self.regenerate(bump=False)
+        if not restart:
+            mode_names = {"proxy": "proxyDHCP", "full": "полный DHCP", "discovery": "только обнаружение"}
+            self.add_log("config", f"Настройки сохранены: режим {mode_names[cfg['mode']]}, интерфейс {cfg.get('interface') or 'авто'}")
+            return cfg
         self.apply_nat()
         self.restart_dhcp()
-        self.tempos.setup_export()
+        if self.tempos is not None:
+            self.tempos.setup_export()
         if getattr(self, "iscsi", None) is not None:
             self.iscsi.advertise_ip = self.server_ip() or "192.168.100.1"
         mode_names = {"proxy": "proxyDHCP", "full": "полный DHCP", "discovery": "только обнаружение"}

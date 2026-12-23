@@ -94,6 +94,55 @@ initrd Gentoo), `gentoo-image.squashfs`, `stage3-amd64-openrc.tar.xz`,
 
 ---
 
+## Переносимый CLI (один статический файл)
+
+Если нужно раздавать PXE с другого компьютера, где нет Python и репозитория,
+соберите автономный бинарник:
+
+```bash
+./scripts/build-cli.sh
+# готово: dist/pxe-studio-cli (~17 МБ, статический ELF linux/amd64)
+```
+
+Скрипт один раз скачивает переносимый CPython (python-build-standalone, версия и
+SHA-256 закреплены), упаковывает его вместе с `pxe_studio`, веб-интерфейсом и
+комплектными загрузчиками (`vendor/`) внутрь статического Go-бинарника. На другой
+машине ничего доустанавливать не нужно (только Linux x86_64):
+
+```bash
+scp dist/pxe-studio-cli user@other-pc:/tmp/     # или на флешку
+
+# на другом компьютере:
+./pxe-studio-cli init --interactive             # выбрать интерфейс и режим DHCP
+./pxe-studio-cli files add linux initrd.gz      # положить файлы в TFTP-корень
+./pxe-studio-cli entries add linux --title Debian --kernel linux \
+    --initrd initrd.gz --cmdline "console=ttyS0"
+./pxe-studio-cli entries default <id>
+sudo ./pxe-studio-cli serve                     # сам перезапустится через sudo
+```
+
+`serve` поднимает DHCP/proxyDHCP, TFTP и HTTP (iPXE/PXELINUX/GRUB 2, BIOS и UEFI),
+а веб-интерфейс остаётся доступен на `http://<IP>:8081/`. Команды CLI работают с
+обычным каталогом данных (`~/.local/share/pxe-studio` или `--data-dir DIR` /
+`$PXE_STUDIO_DATA`), поэтому конфигурацию можно переносить вместе с `data/`.
+При первом запуске бинарник распаковывает встроенный Python в
+`~/.cache/pxe-studio-cli/`.
+
+| Команда | Назначение |
+|---------|-----------|
+| `init [--interface IFACE --mode proxy\|full\|discovery --ip CIDR --pool A-B]` | настроить сеть, режим DHCP, пул и активную прошивку (без флагов — диалог) |
+| `serve [--interface … --mode … --http-port 8081]` | запустить сервер (root/sudo), параметры разово переопределяют конфиг |
+| `status [--json]` | конфигурация, прошивка и записи меню |
+| `interfaces` | список сетевых интерфейсов с IPv4/MAC |
+| `entries list\|add\|remove\|default\|enable\|disable\|rename` | управление меню загрузки (`add linux --kernel … --initrd … --cmdline …`, `add iso --iso …`) |
+| `files list\|add\|remove` | файлы в TFTP-корне (ядра, initrd, ISO) |
+| `firmware list\|install [ipxe\|pxelinux\|grub2\|all]\|select ID` | установка комплектных загрузчиков и выбор активного |
+| `menu [--firmware …] [--mac …]` | напечатать сгенерированное меню |
+
+Тот же CLI доступен из исходников: `python3 -m pxe_studio.cli --help`.
+
+---
+
 ## Режимы DHCP
 
 | Режим | Когда использовать | Что делает |
@@ -639,7 +688,8 @@ pxe-studio/
 │   ├── sandbox.py          # песочница: QEMU/KVM, QMP, PPM→PNG, клавиатура/мышь
 │   ├── rtos.py             # PXE-сервер на FreeRTOS: QEMU ARM + демо-клиент + сборка
 │   ├── web.py              # HTTP-сервер: UI, API, SSE, раздача файлов
-│   ├── __main__.py         # CLI
+│   ├── __main__.py         # запуск сервера с веб-интерфейсом
+│   ├── cli.py              # терминальный CLI (init/serve/entries/files/firmware/menu)
 │   └── web/                # index.html, app.js, style.css, favicon.svg
 ├── initrd-assets/          # исходники TempOS для initrd (хуки, UI, шрифт)
 ├── .tmpos/                 # распакованный initrd Gentoo для пересборки
@@ -657,6 +707,8 @@ pxe-studio/
 │   └── Makefile            # обёртка над scripts/build-rtos.sh
 ├── scripts/
 │   ├── build-rtos.sh       # сборка FreeRTOS + FreeRTOS+TCP + PXE-сервисов в ELF
+│   ├── build-cli.sh        # сборка автономного dist/pxe-studio-cli (Go + встроенный Python)
+│   └── cli/main.go         # статический launcher, распаковывающий встроенный payload
 └── data/                   # данные сервера (создаётся автоматически)
     ├── config.json
     ├── tempos/<mac>/overlay.img  # сохранённые системы TempOS (NFS-экспорт)

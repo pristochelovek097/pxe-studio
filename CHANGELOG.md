@@ -233,3 +233,22 @@
 5. TempOS — загрузить ОС с сетевого SSD (iSCSI)
 6. TempOS Облако — установка ОС на iSCSI (сброс через 1 час)
 7. TempOS Облако — загрузить ОС с iSCSI (сброс через 1 час)
+
+## 17. Переносимый CLI и статическая сборка (v1.4.0)
+- Новый терминальный интерфейс `pxe_studio/cli.py`: команды `init` (в т.ч.
+  интерактивный мастер), `serve`, `status`, `interfaces`, `entries`
+  (`list/add/remove/default/enable/disable/rename`), `files` (`list/add/remove`),
+  `firmware` (`list/install/select`), `menu`. `serve` сам перезапускается через
+  sudo/doas, понимает разовые переопределения (`--interface`, `--mode`, `--ip`,
+  `--pool`, `--firmware`, порты) и корректно завершается по SIGTERM.
+- `scripts/build-cli.sh` собирает **один статический бинарник** `dist/pxe-studio-cli`
+  (Linux x86_64, ~17 МБ): Go-launcher с встроенным gzip-payload, куда входят
+  переносимый CPython 3.12 (python-build-standalone, SHA-256 закреплён),
+  `pxe_studio`, веб-интерфейс, `vendor/` и `initrd-assets/`. На другой машине не
+  нужны Python, pip или репозиторий; при первом запуске payload распаковывается в
+  `~/.cache/pxe-studio-cli/`.
+- `App(..., background=False)` и `App.start_background()`: CLI-команды работают с
+  конфигом без запуска iSCSI/NFS/netconsole/RTOS-менеджеров; `update_settings()`
+  получил `apply_ip`/`restart` для безопасной настройки без немедленного bind.
+- Юнит-тесты CLI (init, файлы, записи, прошивки, меню, интерактивный мастер,
+  сокращённые пулы): всего 50 тестов, все проходят. Версия 1.4.0.
