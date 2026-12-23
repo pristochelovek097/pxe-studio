@@ -187,7 +187,7 @@ class TestBootmenu(unittest.TestCase):
         ipxe = bootmenu.generate_ipxe(cfg, "192.168.100.1", 8081)
         self.assertIn("item boot1 FreeRTOS - demo", ipxe)
         self.assertIn("iseq ${platform} efi && goto boot1_efi", ipxe)
-        self.assertIn("kernel http://192.168.100.1:8081/files/rtos-demo.elf", ipxe)
+        self.assertIn("kernel http://192.168.100.1:8081/files/rtos-x86.elf", ipxe)
         self.assertIn(":boot1_efi\nchain http://192.168.100.1:8081/files/rtos-demo.efi || goto start", ipxe)
         self.assertTrue(all(ord(c) < 128 for c in ipxe))
         # PXELINUX cannot boot the multiboot/EFI payload: entry is skipped
@@ -196,7 +196,7 @@ class TestBootmenu(unittest.TestCase):
         self.assertIn("LABEL boot0", px)
         # GRUB 2: multiboot for BIOS, chainloader for UEFI
         g = bootmenu.generate_grub2(cfg)
-        self.assertIn("multiboot (pxe)/rtos-demo.elf", g)
+        self.assertIn("multiboot (pxe)/rtos-x86.elf", g)
         gu = bootmenu.generate_grub2(cfg, "192.168.100.1", 8081, uefi=True)
         self.assertIn("chainloader (http,192.168.100.1:8081)/files/rtos-demo.efi", gu)
 
@@ -787,14 +787,15 @@ class TestRtosHelpers(unittest.TestCase):
             app.tftp_root = app.data_dir / "tftp"
             rd = app.data_dir / "rtos"
             rd.mkdir(parents=True)
+            (rd / "rtos-x86.elf").write_bytes(b"ELF-x86")
             (rd / "rtos-demo.elf").write_bytes(b"ELF-demo")
             (rd / "rtos-demo.efi").write_bytes(b"EFI-demo")
             mgr = rtos.RtosManager(app)
-            self.assertEqual(sorted(mgr.publish_boot_files()), ["rtos-demo.efi", "rtos-demo.elf"])
-            self.assertEqual((app.tftp_root / "rtos-demo.elf").read_bytes(), b"ELF-demo")
+            self.assertEqual(sorted(mgr.publish_boot_files()), ["rtos-demo.efi", "rtos-demo.elf", "rtos-x86.elf"])
+            self.assertEqual((app.tftp_root / "rtos-x86.elf").read_bytes(), b"ELF-x86")
             self.assertEqual((app.tftp_root / "rtos-demo.efi").read_bytes(), b"EFI-demo")
             # second call is idempotent
-            self.assertEqual(sorted(mgr.publish_boot_files()), ["rtos-demo.efi", "rtos-demo.elf"])
+            self.assertEqual(sorted(mgr.publish_boot_files()), ["rtos-demo.efi", "rtos-demo.elf", "rtos-x86.elf"])
 
     def test_manager_reads_build_meta(self):
         import json

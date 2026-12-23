@@ -541,8 +541,8 @@
         detail = `<code>${esc(e.wim || 'boot.wim')}</code> + <code>${esc(e.bcd || 'BCD')}</code> + <code>${esc(e.sdi || 'boot.sdi')}</code> <span class="dim">· wimboot + sanhook iSCSI</span>`;
         if (S.firmware.active !== 'ipxe') notes = `<div class="entry-note">${icon('alert', 'ico ico-sm')} wimboot работает только через iPXE — переключите прошивку.</div>`;
       } else if (e.type === 'rtos') {
-        detail = `<code>rtos-demo.elf</code> / <code>rtos-demo.efi</code> <span class="dim">· демо PXE-сервера на FreeRTOS (BIOS и UEFI)</span>`;
-        const missing = ['rtos-demo.elf', 'rtos-demo.efi'].filter((n) => !files.has(n));
+        detail = `<code>rtos-x86.elf</code> (FreeRTOS x86) / <code>rtos-demo.efi</code> (UEFI) <span class="dim">· BIOS грузит ядро FreeRTOS для x86</span>`;
+        const missing = ['rtos-x86.elf', 'rtos-demo.efi'].filter((n) => !files.has(n));
         if (missing.length) notes = `<div class="entry-note">${icon('alert', 'ico ico-sm')} Нет файла в TFTP-корне: ${missing.map(esc).join(', ')} — соберите RTOS-сервер во вкладке «RTOS-сервер».</div>`;
         if (S.firmware.active === 'pxelinux') notes += `<div class="entry-note">${icon('alert', 'ico ico-sm')} Пункт FreeRTOS не поддерживается PXELINUX — выберите iPXE или GRUB 2.</div>`;
       } else if (e.type === 'iscsi') {
@@ -772,7 +772,7 @@
           </div>
           <div id="em-type-fields">
             ${m.type === 'rtos' ? `
-              <div class="callout info">${icon('cpu')}<div>Демо-загрузка PXE-сервера на <strong>FreeRTOS</strong>: BIOS-клиент получит <code>rtos-demo.elf</code> (multiboot), UEFI-клиент — <code>rtos-demo.efi</code> (PE32+). Файлы <code>rtos-demo.elf</code> и <code>rtos-demo.efi</code> публикуются в TFTP-корне при сборке во вкладке «RTOS-сервер». Работает через iPXE и GRUB 2 (в PXELINUX пункт пропускается).</div></div>` : m.type === 'wimboot' ? `
+              <div class="callout info">${icon('cpu')}<div>Демо-загрузка PXE-сервера на <strong>FreeRTOS</strong>: BIOS-клиент получит <code>rtos-demo.elf</code> (multiboot), UEFI-клиент — <code>rtos-demo.efi</code> (PE32+). Файлы <code>rtos-x86.elf</code> (настоящее ядро FreeRTOS для 32-битного x86, multiboot) и <code>rtos-demo.efi</code> (UEFI-демо) публикуются в TFTP-корне при сборке во вкладке «RTOS-сервер». BIOS-клиент запускает FreeRTOS x86, UEFI-клиент — EFI-демо. Работает через iPXE и GRUB 2 (в PXELINUX пункт пропускается).</div></div>` : m.type === 'wimboot' ? `
               ${fileFieldHtml('wim', 'boot.wim (Windows PE / установщик)', false, m.wim)}
               ${fileFieldHtml('bcd', 'BCD', false, m.bcd)}
               ${fileFieldHtml('sdi', 'boot.sdi', false, m.sdi)}

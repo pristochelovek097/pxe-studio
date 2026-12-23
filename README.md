@@ -479,13 +479,16 @@ FreeRTOS-Plus-TCP в `rtos/.deps` (если сети нет — берутся �
   `rtos/demo/` (multiboot и UEFI демо), `rtos/assets/pxe-rtos.ipxe`;
   сборка — `scripts/build-rtos.sh`; менеджер — `pxe_studio/rtos.py`; результат —
   `data/rtos/pxe-rtos.elf` и `build.json` (коммиты ядер, sha256, размеры ассетов).
-* **Пункт в меню загрузки PXE Studio:** в «Загрузочных записях» появился тип
-  **«FreeRTOS»** (запись «FreeRTOS — демо PXE-сервера» уже добавлена в меню). При
-  сборке `rtos-demo.elf` и `rtos-demo.efi` публикуются в TFTP-корень
+* **Пункт в меню загрузки PXE Studio:** в «Загрузочных записях» есть тип
+  **«FreeRTOS»** (запись «FreeRTOS x86 — загрузка ядра» добавлена в меню). При
+  сборке `rtos-x86.elf` и `rtos-demo.efi` публикуются в TFTP-корень
   (`data/tftp/`), а `boot.ipxe` получает пункт: BIOS-клиент грузит
-  `rtos-demo.elf` через iPXE (`kernel`), UEFI-клиент — `rtos-demo.efi`
-  (`chain`). В GRUB 2 используется `multiboot` / `chainloader`; в PXELINUX
-  пункт пропускается (нет `mboot.c32`).
+  `rtos-x86.elf` — настоящее ядро FreeRTOS, собранное под 32-битный x86
+  (собственный порт: GDT/IDT, PIC, PIT 100 Гц, вытесняющие задачи, heap_4),
+  UEFI-клиент — `rtos-demo.efi` (`chain`). В GRUB 2 используется `multiboot` /
+  `chainloader`; в PXELINUX пункт пропускается (нет `mboot.c32`). Исходники
+  x86-порта — `rtos/x86/` (`boot.S`, `port.c`, `port_asm.S`, `portmacro.h`,
+  `FreeRTOSConfig.h`, `main.c`, `link.ld`).
 * **API:** `GET /api/rtos` (полный статус + консоль), `POST /api/rtos/start|stop`,
   `POST /api/rtos/build`, `GET /api/rtos/build`, `POST /api/rtos/client/start`
   (`{"platform": "bios"|"uefi"}`), `POST /api/rtos/client/stop|reset`,
@@ -637,6 +640,7 @@ pxe-studio/
 │   ├── config/             # FreeRTOSConfig.h, FreeRTOSIPConfig.h
 │   ├── board/              # startup.c, syscalls.c, mps2_m3.ld, CMSIS
 │   ├── demo/               # демо-ядро: boot.S/demo.c (multiboot) и demo_efi.c (UEFI)
+│   ├── x86/                # FreeRTOS x86 (i386): boot.S, port.c/port_asm.S, main.c
 │   ├── assets/             # pxe-rtos.ipxe (iPXE-скрипт)
 │   └── Makefile            # обёртка над scripts/build-rtos.sh
 ├── scripts/

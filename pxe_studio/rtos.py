@@ -608,7 +608,7 @@ class RtosManager:
         tftp_root.mkdir(parents=True, exist_ok=True)
         published: list[str] = []
         sources = [self.dir, self.repo_root / "rtos" / "build" / "assets"]
-        for name in ("rtos-demo.elf", "rtos-demo.efi"):
+        for name in ("rtos-x86.elf", "rtos-demo.elf", "rtos-demo.efi"):
             src = next((d / name for d in sources if (d / name).is_file()), None)
             if src is None:
                 continue

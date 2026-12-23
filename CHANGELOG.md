@@ -188,10 +188,15 @@
 - Python-менеджер `pxe_studio/rtos.py`, API `/api/rtos*`, статус в `/api/state` → `rtos`,
   остановка процессов в `App.stop()`. Nucleus Plus не реализован: его исходники
   проприетарны и недоступны.
-- Тип загрузочной записи **«FreeRTOS»** и пункт «FreeRTOS — демо PXE-сервера» в
-  основном меню PXE Studio (`boot.ipxe`, GRUB 2): сборка публикует `rtos-demo.elf`
-  и `rtos-demo.efi` в TFTP-корень; BIOS грузит ELF через iPXE `kernel`, UEFI — EFI
-  через `chain`; в PXELINUX пункт пропускается.
+- Тип загрузочной записи **«FreeRTOS»** и пункт «FreeRTOS x86 — загрузка ядра» в
+  основном меню PXE Studio (`boot.ipxe`, GRUB 2): сборка публикует `rtos-x86.elf`
+  и `rtos-demo.efi` в TFTP-корень; BIOS грузит `rtos-x86.elf` через iPXE `kernel`,
+  UEFI — EFI через `chain`; в PXELINUX пункт пропускается.
+- Собственный порт FreeRTOS под 32-битный x86 (`rtos/x86/`): плоская защищённая
+  модель, GDT/IDT, PIC, PIT 100 Гц, вытесняющее переключение задач через
+  `pxCurrentTCB`, software-yield `int 0x81`, heap_4, три демо-задачи и VGA/COM1
+  консоль. Проверено в QEMU: тики идут, задачи переключаются, на экране живой
+  статус FreeRTOS V11.1.0+.
 - Юнит-тестов 45 (добавлены тесты RTOS-хелперов и пункта меню FreeRTOS), README дополнен.
 
 ## Текущее меню загрузки

@@ -90,6 +90,28 @@ command -v lld-link >/dev/null 2>&1 || die "не найден lld-link (нуже
 lld-link -subsystem:efi_application -entry:efi_main -nodefaultlib \
     -out:"$BUILD/assets/rtos-demo.efi" "$BUILD/obj/demo_efi.o"
 
+# FreeRTOS kernel for bare-metal 32-bit x86 (real scheduler, PIT tick, tasks).
+say "собираю FreeRTOS для x86 (rtos-x86.elf, multiboot) ..."
+X86BUILD="$BUILD/x86"
+mkdir -p "$X86BUILD"
+GI="$("$HOST_GCC" -m32 -print-file-name=include)"
+X86CFLAGS=(
+    -m32 -march=i686 -ffreestanding -fno-pic -fno-pie -fno-stack-protector
+    -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -msoft-float
+    -O2 -Wall -Wextra -Wno-unused-parameter -nostdinc -isystem "$GI"
+    -I"$RTOS/x86/include" -I"$RTOS/x86" -I"$KERNEL/include" -I"$KERNEL/portable/GCC"
+)
+"$HOST_GCC" "${X86CFLAGS[@]}" -c "$RTOS/x86/boot.S" -o "$X86BUILD/boot.o"
+"$HOST_GCC" "${X86CFLAGS[@]}" -c "$RTOS/x86/port_asm.S" -o "$X86BUILD/port_asm.o"
+"$HOST_GCC" "${X86CFLAGS[@]}" -c "$RTOS/x86/port.c" -o "$X86BUILD/port.o"
+"$HOST_GCC" "${X86CFLAGS[@]}" -c "$RTOS/x86/main.c" -o "$X86BUILD/main.o"
+for src in tasks.c list.c queue.c event_groups.c; do
+    "$HOST_GCC" "${X86CFLAGS[@]}" -c "$KERNEL/$src" -o "$X86BUILD/$src.o"
+done
+"$HOST_GCC" "${X86CFLAGS[@]}" -c "$KERNEL/portable/MemMang/heap_4.c" -o "$X86BUILD/heap_4.o"
+"$HOST_GCC" -m32 -nostdlib -no-pie -Wl,--build-id=none -Wl,-T,"$RTOS/x86/link.ld" \
+    -o "$X86BUILD/rtos-x86.elf" "$X86BUILD"/*.o "$("$HOST_GCC" -m32 -print-libgcc-file-name)"
+
 # --- 2. flash assets ---------------------------------------------------------
 cp "$ROOT/vendor/ipxe/undionly.kpxe" "$BUILD/assets/undionly.kpxe"
 cp "$ROOT/vendor/uefi/ipxe.efi" "$BUILD/assets/ipxe.efi"
@@ -146,6 +168,7 @@ LDFLAGS=(
 cp "$BUILD/pxe-rtos.elf" "$OUT/pxe-rtos.elf"
 cp "$BUILD/assets/rtos-demo.elf" "$OUT/rtos-demo.elf"
 cp "$BUILD/assets/rtos-demo.efi" "$OUT/rtos-demo.efi"
+cp "$X86BUILD/rtos-x86.elf" "$OUT/rtos-x86.elf"
 
 # --- 4. metadata for the web UI ---------------------------------------------
 python3 - "$BUILD" "$OUT" "$KERNEL" "$TCP" "$ARM_GCC" <<'PY'
