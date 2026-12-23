@@ -135,27 +135,88 @@ def parse_cidr(text: str) -> ipaddress.IPv4Interface | None:
         return None
 
 
+def _unmanage_from_networkmanager(name: str) -> None:
+    """Detach *name* from NetworkManager so it keeps our static PXE address.
+
+    NetworkManager's default DHCP profile on a dedicated PXE NIC periodically
+    clears manually assigned IPv4 addresses and the connected route.  Without
+    the subnet route the host (and iPXE clients via HTTP) cannot reach
+    ``http://<server>:8081/boot.ipxe`` — the connection hangs forever.
+    ``managed no`` is runtime-only and idempotent; the server startup hook
+    re-applies it whenever the address has to be ensured.
+    """
+    if not os.path.exists("/run/NetworkManager/NetworkManager.pid"):
+        return
+    try:
+        r = subprocess.run(["nmcli", "-t", "-f", "DEVICE,STATE", "device", "status"],
+                           capture_output=True, text=True, timeout=5)
+    except Exception:  # noqa: BLE001
+        return
+    managed = False
+    for line in r.stdout.splitlines():
+        dev, _, state = line.partition(":")
+        if dev == name and state != "unmanaged":
+            managed = True
+            break
+    if not managed:
+        return
+    try:
+        subprocess.run(["nmcli", "device", "set", name, "managed", "no"],
+                       capture_output=True, text=True, timeout=10)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def ensure_interface_ip(name: str, cidr: str) -> tuple[bool, str]:
     """Make sure `name` has the IPv4 address `cidr` (assign it when missing/different).
 
     Returns (ok, error_message). Requires root only when the address actually
-    has to be changed; if the interface already has this address it is a no-op.
+    has to be changed; if the interface already has this address it is a no-op
+    apart from re-asserting the connected subnet route and NetworkManager
+    unmanagement (root only).
     """
     iface = parse_cidr(cidr)
     if iface is None:
         return False, "Некорректный IP-адрес интерфейса (ожидается вид 192.168.100.1/24)"
     if not name:
         return False, "Сетевой интерфейс не выбран"
+    want_ip = str(iface.ip)
+    want_prefix = iface.network.prefixlen
+
+    if os.geteuid() != 0:
+        cur = pick_interface(name)
+        if cur is None:
+            return False, f"Сетевой интерфейс {name} не найден"
+        if cur.get("ip") == want_ip and cur.get("prefix") == want_prefix:
+            return True, ""
+        return False, (f"Чтобы назначить адрес {iface} на {name}, нужны права root. "
+                       f"Запустите сервер через ./run.sh (sudo).")
+
+    # Release the NIC from NetworkManager first: otherwise it can flush our
+    # address and route a few seconds later and PXE/iPXE boot hangs.
+    _unmanage_from_networkmanager(name)
     cur = pick_interface(name)
     if cur is None:
         return False, f"Сетевой интерфейс {name} не найден"
-    want_ip = str(iface.ip)
-    want_prefix = iface.network.prefixlen
+
+    def ensure_route() -> tuple[bool, str]:
+        try:
+            subprocess.run(
+                ["ip", "route", "replace", str(iface.network), "dev", name,
+                 "proto", "kernel", "scope", "link", "src", want_ip],
+                check=True, capture_output=True, text=True, timeout=10)
+            return True, ""
+        except FileNotFoundError:
+            return False, "Утилита ip (iproute2) не найдена — назначьте маршрут вручную"
+        except subprocess.CalledProcessError as e:
+            detail = (e.stderr or e.stdout or str(e)).strip()
+            return False, f"Не удалось добавить маршрут {iface.network} на {name}: {detail}"
+        except Exception as e:  # noqa: BLE001
+            return False, f"Не удалось добавить маршрут {iface.network} на {name}: {e}"
+
     if cur.get("ip") == want_ip and cur.get("prefix") == want_prefix:
-        return True, ""
-    if os.geteuid() != 0:
-        return False, (f"Чтобы назначить адрес {iface} на {name}, нужны права root. "
-                       f"Запустите сервер через ./run.sh (sudo).")
+        return ensure_route()
+
     try:
         subprocess.run(["ip", "link", "set", "dev", name, "up"],
                        check=True, capture_output=True, text=True, timeout=10)
@@ -174,8 +235,7 @@ def ensure_interface_ip(name: str, cidr: str) -> tuple[bool, str]:
         return False, f"Не удалось назначить {iface} на {name}: {detail}"
     except Exception as e:  # noqa: BLE001
         return False, f"Не удалось назначить {iface} на {name}: {e}"
-    return True, ""
-
+    return ensure_route()
 
 def setup_nat(lan_iface: str, lan_cidr: str, wan_iface: str | None = None) -> tuple[bool, str, str]:
     """Enable IPv4 forwarding + MASQUERADE for the LAN subnet via the WAN iface.
