@@ -185,6 +185,10 @@ class App:
             self.add_log("error", f"Netconsole не запущен: {self.netconsole.error}", bump=False)
         self.sandbox = sandbox.SandboxManager(self)
         self.rtos = rtos.RtosManager(self)
+        try:
+            self.rtos.publish_boot_files()
+        except Exception as e:  # noqa: BLE001
+            self.add_log("error", f"RTOS: не удалось опубликовать демо-файлы в TFTP-корне: {e}", bump=False)
 
     # ------------------------------------------------------------------
     # config
@@ -811,7 +815,7 @@ class App:
         title = str(data.get("title") or "").strip()
         title = re.sub(r"\s+", " ", title)[:80] or "Без названия"
         etype = data.get("type")
-        if etype not in ("linux", "iso", "local", "iscsi", "wimboot"):
+        if etype not in ("linux", "iso", "local", "iscsi", "wimboot", "rtos"):
             raise ValueError("Неизвестный тип загрузочной записи")
         entry = {"id": entry_id, "title": title, "type": etype, "enabled": bool(data.get("enabled", True))}
         if etype == "linux":

@@ -344,6 +344,7 @@ table.hosts tr:last-child td { border-bottom: 0; }
 .entry-type-ico.linux { background: rgba(52, 211, 153, 0.11); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.2); }
 .entry-type-ico.iso { background: rgba(167, 139, 250, 0.12); color: var(--violet); border: 1px solid rgba(167, 139, 250, 0.22); }
 .entry-type-ico.local { background: rgba(148, 163, 184, 0.1); color: #b6c4dc; border: 1px solid rgba(148, 163, 184, 0.18); }
+.entry-type-ico.rtos { background: rgba(56, 189, 248, 0.12); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.24); }
 .entry-type-ico svg { width: 19px; height: 19px; }
 .entry-body { flex: 1; min-width: 0; }
 .entry-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -359,6 +360,7 @@ table.hosts tr:last-child td { border-bottom: 0; }
 .type-badge.linux { background: rgba(52, 211, 153, 0.13); color: #86efac; }
 .type-badge.iso { background: rgba(167, 139, 250, 0.14); color: #c4b5fd; }
 .type-badge.local { background: rgba(148, 163, 184, 0.12); color: #cbd5e1; }
+.type-badge.rtos { background: rgba(56, 189, 248, 0.13); color: #7dd3fc; }
 .def-badge { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 7px; border-radius: 6px; background: rgba(45, 212, 191, 0.14); color: var(--accent); }
 
 /* switch */

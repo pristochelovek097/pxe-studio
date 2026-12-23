@@ -188,7 +188,11 @@
 - Python-менеджер `pxe_studio/rtos.py`, API `/api/rtos*`, статус в `/api/state` → `rtos`,
   остановка процессов в `App.stop()`. Nucleus Plus не реализован: его исходники
   проприетарны и недоступны.
-- Юнит-тестов 43 (добавлены тесты RTOS-хелперов), README дополнен.
+- Тип загрузочной записи **«FreeRTOS»** и пункт «FreeRTOS — демо PXE-сервера» в
+  основном меню PXE Studio (`boot.ipxe`, GRUB 2): сборка публикует `rtos-demo.elf`
+  и `rtos-demo.efi` в TFTP-корень; BIOS грузит ELF через iPXE `kernel`, UEFI — EFI
+  через `chain`; в PXELINUX пункт пропускается.
+- Юнит-тестов 45 (добавлены тесты RTOS-хелперов и пункта меню FreeRTOS), README дополнен.
 
 ## Текущее меню загрузки
 1. Локальный диск

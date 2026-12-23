@@ -3,7 +3,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?logo=python&logoColor=white)](https://www.python.org/)
 [![Stdlib only](https://img.shields.io/badge/dependencies-none-2ea44f)](#быстрый-старт)
 [![Platform](https://img.shields.io/badge/PXE-Legacy%20BIOS%20%2B%20UEFI%20x86__64-0b7285)](#uefi-x86_64-и-переключатель-bios--uefi)
-[![Tests](https://img.shields.io/badge/tests-43%2F43-success)](#тесты)
+[![Tests](https://img.shields.io/badge/tests-45%2F45-success)](#тесты)
 
 PXE-сервер с веб-интерфейсом на русском языке для **Legacy BIOS и UEFI x86_64**:
 iPXE / PXELINUX / GRUB 2, меню загрузки, DHCP/proxyDHCP, TFTP, HTTP, NAT,
@@ -479,6 +479,13 @@ FreeRTOS-Plus-TCP в `rtos/.deps` (если сети нет — берутся �
   `rtos/demo/` (multiboot и UEFI демо), `rtos/assets/pxe-rtos.ipxe`;
   сборка — `scripts/build-rtos.sh`; менеджер — `pxe_studio/rtos.py`; результат —
   `data/rtos/pxe-rtos.elf` и `build.json` (коммиты ядер, sha256, размеры ассетов).
+* **Пункт в меню загрузки PXE Studio:** в «Загрузочных записях» появился тип
+  **«FreeRTOS»** (запись «FreeRTOS — демо PXE-сервера» уже добавлена в меню). При
+  сборке `rtos-demo.elf` и `rtos-demo.efi` публикуются в TFTP-корень
+  (`data/tftp/`), а `boot.ipxe` получает пункт: BIOS-клиент грузит
+  `rtos-demo.elf` через iPXE (`kernel`), UEFI-клиент — `rtos-demo.efi`
+  (`chain`). В GRUB 2 используется `multiboot` / `chainloader`; в PXELINUX
+  пункт пропускается (нет `mboot.c32`).
 * **API:** `GET /api/rtos` (полный статус + консоль), `POST /api/rtos/start|stop`,
   `POST /api/rtos/build`, `GET /api/rtos/build`, `POST /api/rtos/client/start`
   (`{"platform": "bios"|"uefi"}`), `POST /api/rtos/client/stop|reset`,

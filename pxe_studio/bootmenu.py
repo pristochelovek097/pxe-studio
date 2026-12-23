@@ -146,6 +146,8 @@ def effective_entries(cfg: dict) -> list[dict]:
             entries.append(e)
         elif t == "wimboot" and e.get("wim"):
             entries.append(e)
+        elif t == "rtos":
+            entries.append(e)
     if not any(e["type"] == "local" for e in entries):
         entries.append({
             "id": "_auto_local", "title": "Локальный диск", "type": "local",
@@ -261,6 +263,13 @@ def generate_ipxe(cfg: dict, server_ip: str, http_port: int, host_mac: str = "")
             if bm:
                 lines.append(f"initrd --name bootmgr {base}/files/{quote(bm)}")
             lines.append("boot || goto start")
+        elif t == "rtos":
+            lines.append("echo Loading PXE Studio RTOS demo (FreeRTOS)")
+            lines.append(f"iseq ${{platform}} efi && goto boot{i}_efi")
+            lines.append(f"kernel {base}/files/rtos-demo.elf")
+            lines.append("boot || goto start")
+            lines.append(f":boot{i}_efi")
+            lines.append(f"chain {base}/files/rtos-demo.efi || goto start")
         elif t == "iscsi":
             if e.get("cloud"):
                 lines.append("echo Loading OS from TempOS CLOUD SSD (auto-wipe after 1 hour)")
@@ -287,7 +296,7 @@ def generate_ipxe(cfg: dict, server_ip: str, http_port: int, host_mac: str = "")
 # ---------------------------------------------------------------------------
 
 def generate_pxelinux(cfg: dict, server_ip: str = "", http_port: int = 0) -> str:
-    entries = [e for e in effective_entries(cfg) if e.get("type") not in ("iscsi", "wimboot")]
+    entries = [e for e in effective_entries(cfg) if e.get("type") not in ("iscsi", "wimboot", "rtos")]
     if not entries:
         entries = [{"id": "_auto_local", "title": "Локальный диск", "type": "local", "enabled": True}]
     default_idx = default_index(cfg, entries)
@@ -346,7 +355,7 @@ def generate_grub2(cfg: dict, server_ip: str = "", http_port: int = 0, uefi: boo
     if uefi:
         lines += ["insmod efinet", "insmod http", "insmod efi_gop", "insmod efi_uga", "insmod all_video"]
     else:
-        lines += ["insmod biosdisk"]
+        lines += ["insmod biosdisk", "insmod multiboot"]
     lines += [
         "insmod linux",
         "insmod chain",
@@ -380,6 +389,12 @@ def generate_grub2(cfg: dict, server_ip: str = "", http_port: int = 0, uefi: boo
             else:
                 lines.append("    linux (pxe)/memdisk iso")
                 lines.append(f"    initrd (pxe)/{e['iso']}")
+        elif t == "rtos":
+            if uefi:
+                lines.append(f"    chainloader (http,{server_ip}:{http_port})/files/rtos-demo.efi")
+            else:
+                lines.append("    multiboot (pxe)/rtos-demo.elf")
+                lines.append("    boot")
         else:
             if uefi:
                 lines.append("    search --no-floppy --file --set=root /EFI/Microsoft/Boot/bootmgfw.efi")

@@ -597,6 +597,31 @@ class RtosManager:
             self.width, self.height = w, h
         return png, w, h
 
+    # -- PXE Studio boot-menu integration --------------------------------
+    def publish_boot_files(self) -> list[str]:
+        """Copy the demo payloads (ELF + EFI) into the main TFTP root.
+
+        The regular PXE Studio boot menu can then serve them to iPXE/GRUB
+        clients as a "FreeRTOS" entry.  Returns the list of published names.
+        """
+        tftp_root = Path(self.app.tftp_root)
+        tftp_root.mkdir(parents=True, exist_ok=True)
+        published: list[str] = []
+        sources = [self.dir, self.repo_root / "rtos" / "build" / "assets"]
+        for name in ("rtos-demo.elf", "rtos-demo.efi"):
+            src = next((d / name for d in sources if (d / name).is_file()), None)
+            if src is None:
+                continue
+            dst = tftp_root / name
+            try:
+                if not dst.is_file() or dst.stat().st_size != src.stat().st_size or \
+                        int(dst.stat().st_mtime) < int(src.stat().st_mtime):
+                    shutil.copy2(src, dst)
+                published.append(name)
+            except OSError:
+                continue
+        return published
+
     # -- build -----------------------------------------------------------
     def build_start(self) -> dict:
         with self.lock:
@@ -653,6 +678,10 @@ class RtosManager:
                 self.build_error = "Сборка не удалась" + (f" (код {rc})" if rc >= 0 else "") + \
                                    (": " + " | ".join(lines[-2:]) if lines else "")
         if rc == 0:
+            try:
+                self.publish_boot_files()
+            except Exception:
+                pass
             self.app.add_log("system", "RTOS-сервер: сборка завершена, data/rtos/pxe-rtos.elf обновлён")
         else:
             self.app.add_log("error", f"RTOS-сервер: {self.build_error or 'сборка не удалась'}")

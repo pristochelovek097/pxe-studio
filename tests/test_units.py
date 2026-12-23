@@ -177,6 +177,29 @@ class TestBootmenu(unittest.TestCase):
         self.assertIn("http://10.0.0.1:8080/boot.ipxe", "http://10.0.0.1:8080/boot.ipxe")  # sanity
         self.assertIn("http://10.0.0.1:8080/files/", files["boot.ipxe"])
 
+    def test_rtos_entry(self):
+        cfg = self.cfg(entries=[
+            {"id": "local", "title": "Локальный диск", "type": "local", "enabled": True},
+            {"id": "r", "title": "FreeRTOS — демо", "type": "rtos", "enabled": True},
+        ])
+        eff = bootmenu.effective_entries(cfg)
+        self.assertEqual([e["id"] for e in eff], ["local", "r"])
+        ipxe = bootmenu.generate_ipxe(cfg, "192.168.100.1", 8081)
+        self.assertIn("item boot1 FreeRTOS - demo", ipxe)
+        self.assertIn("iseq ${platform} efi && goto boot1_efi", ipxe)
+        self.assertIn("kernel http://192.168.100.1:8081/files/rtos-demo.elf", ipxe)
+        self.assertIn(":boot1_efi\nchain http://192.168.100.1:8081/files/rtos-demo.efi || goto start", ipxe)
+        self.assertTrue(all(ord(c) < 128 for c in ipxe))
+        # PXELINUX cannot boot the multiboot/EFI payload: entry is skipped
+        px = bootmenu.generate_pxelinux(cfg)
+        self.assertNotIn("FreeRTOS", px)
+        self.assertIn("LABEL boot0", px)
+        # GRUB 2: multiboot for BIOS, chainloader for UEFI
+        g = bootmenu.generate_grub2(cfg)
+        self.assertIn("multiboot (pxe)/rtos-demo.elf", g)
+        gu = bootmenu.generate_grub2(cfg, "192.168.100.1", 8081, uefi=True)
+        self.assertIn("chainloader (http,192.168.100.1:8081)/files/rtos-demo.efi", gu)
+
     def test_unknown_fw(self):
         with self.assertRaises(ValueError):
             bootmenu.generate_for("nope", self.cfg(), "1.1.1.1", 80)
@@ -751,6 +774,27 @@ class TestRtosHelpers(unittest.TestCase):
                 mgr.screen_png()
             mgr.stop()
             self.assertFalse((Path(td) / "rtos" / "pxe-rtos.elf").exists())
+
+    def test_publish_boot_files(self):
+        from pxe_studio import rtos
+
+        class FakeApp:
+            pass
+
+        with tempfile.TemporaryDirectory() as td:
+            app = FakeApp()
+            app.data_dir = Path(td) / "data"
+            app.tftp_root = app.data_dir / "tftp"
+            rd = app.data_dir / "rtos"
+            rd.mkdir(parents=True)
+            (rd / "rtos-demo.elf").write_bytes(b"ELF-demo")
+            (rd / "rtos-demo.efi").write_bytes(b"EFI-demo")
+            mgr = rtos.RtosManager(app)
+            self.assertEqual(sorted(mgr.publish_boot_files()), ["rtos-demo.efi", "rtos-demo.elf"])
+            self.assertEqual((app.tftp_root / "rtos-demo.elf").read_bytes(), b"ELF-demo")
+            self.assertEqual((app.tftp_root / "rtos-demo.efi").read_bytes(), b"EFI-demo")
+            # second call is idempotent
+            self.assertEqual(sorted(mgr.publish_boot_files()), ["rtos-demo.efi", "rtos-demo.elf"])
 
     def test_manager_reads_build_meta(self):
         import json

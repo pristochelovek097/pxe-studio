@@ -510,8 +510,8 @@
   // ---------------------------------------------------------------------
   // ENTRIES
   // ---------------------------------------------------------------------
-  const TYPE_NAMES = { linux: 'Linux', iso: 'ISO-образ', local: 'Локальный диск', iscsi: 'TempOS SSD', wimboot: 'Windows wimboot' };
-  const TYPE_ICONS = { linux: 'zap', iso: 'disc', local: 'hard', iscsi: 'hard', wimboot: 'archive' };
+  const TYPE_NAMES = { linux: 'Linux', iso: 'ISO-образ', local: 'Локальный диск', iscsi: 'TempOS SSD', wimboot: 'Windows wimboot', rtos: 'FreeRTOS' };
+  const TYPE_ICONS = { linux: 'zap', iso: 'disc', local: 'hard', iscsi: 'hard', wimboot: 'archive', rtos: 'cpu' };
   const fileSet = () => new Set((S.files || []).map((f) => f.name));
 
   function renderEntries() {
@@ -540,6 +540,11 @@
       } else if (e.type === 'wimboot') {
         detail = `<code>${esc(e.wim || 'boot.wim')}</code> + <code>${esc(e.bcd || 'BCD')}</code> + <code>${esc(e.sdi || 'boot.sdi')}</code> <span class="dim">· wimboot + sanhook iSCSI</span>`;
         if (S.firmware.active !== 'ipxe') notes = `<div class="entry-note">${icon('alert', 'ico ico-sm')} wimboot работает только через iPXE — переключите прошивку.</div>`;
+      } else if (e.type === 'rtos') {
+        detail = `<code>rtos-demo.elf</code> / <code>rtos-demo.efi</code> <span class="dim">· демо PXE-сервера на FreeRTOS (BIOS и UEFI)</span>`;
+        const missing = ['rtos-demo.elf', 'rtos-demo.efi'].filter((n) => !files.has(n));
+        if (missing.length) notes = `<div class="entry-note">${icon('alert', 'ico ico-sm')} Нет файла в TFTP-корне: ${missing.map(esc).join(', ')} — соберите RTOS-сервер во вкладке «RTOS-сервер».</div>`;
+        if (S.firmware.active === 'pxelinux') notes += `<div class="entry-note">${icon('alert', 'ico ico-sm')} Пункт FreeRTOS не поддерживается PXELINUX — выберите iPXE или GRUB 2.</div>`;
       } else if (e.type === 'iscsi') {
         detail = e.cloud
           ? `<span class="dim">iSCSI-загрузка с облачного SSD (сброс через 1 час)</span>`
@@ -762,10 +767,12 @@
               <button type="button" class="seg-btn ${m.type === 'local' ? 'active' : ''}" data-type="local">${icon('hard')} Локальный диск</button>
               <button type="button" class="seg-btn ${m.type === 'iscsi' ? 'active' : ''}" data-type="iscsi">${icon('hard')} TempOS SSD</button>
               <button type="button" class="seg-btn ${m.type === 'wimboot' ? 'active' : ''}" data-type="wimboot">${icon('archive')} Windows wimboot</button>
+              <button type="button" class="seg-btn ${m.type === 'rtos' ? 'active' : ''}" data-type="rtos">${icon('cpu')} FreeRTOS</button>
             </div>
           </div>
           <div id="em-type-fields">
-            ${m.type === 'wimboot' ? `
+            ${m.type === 'rtos' ? `
+              <div class="callout info">${icon('cpu')}<div>Демо-загрузка PXE-сервера на <strong>FreeRTOS</strong>: BIOS-клиент получит <code>rtos-demo.elf</code> (multiboot), UEFI-клиент — <code>rtos-demo.efi</code> (PE32+). Файлы <code>rtos-demo.elf</code> и <code>rtos-demo.efi</code> публикуются в TFTP-корне при сборке во вкладке «RTOS-сервер». Работает через iPXE и GRUB 2 (в PXELINUX пункт пропускается).</div></div>` : m.type === 'wimboot' ? `
               ${fileFieldHtml('wim', 'boot.wim (Windows PE / установщик)', false, m.wim)}
               ${fileFieldHtml('bcd', 'BCD', false, m.bcd)}
               ${fileFieldHtml('sdi', 'boot.sdi', false, m.sdi)}

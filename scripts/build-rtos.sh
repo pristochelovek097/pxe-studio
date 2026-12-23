@@ -144,6 +144,8 @@ LDFLAGS=(
 
 "$ARM_SIZE" "$BUILD/pxe-rtos.elf"
 cp "$BUILD/pxe-rtos.elf" "$OUT/pxe-rtos.elf"
+cp "$BUILD/assets/rtos-demo.elf" "$OUT/rtos-demo.elf"
+cp "$BUILD/assets/rtos-demo.efi" "$OUT/rtos-demo.efi"
 
 # --- 4. metadata for the web UI ---------------------------------------------
 python3 - "$BUILD" "$OUT" "$KERNEL" "$TCP" "$ARM_GCC" <<'PY'
