@@ -203,6 +203,28 @@
   `iseq ${platform} efi || goto bootN_bios` (как в `pxe-rtos.ipxe`).
 - Юнит-тестов 45 (добавлены тесты RTOS-хелперов и пункта меню FreeRTOS), README дополнен.
 
+## 16. Интерактивная консоль FreeRTOS x86
+- В `rtos/x86/main.c` добавлена задача `console` (PS/2 + COM1): на экране статуса
+  клавиша **C** переключает на стандартный экран FreeRTOS (ASCII-баннер,
+  версия ядра, порт, сборка) и оболочку `freertos> `; Esc / `exit` возвращают
+  экран статуса (анимация и часы продолжают работать).
+- Полезные команды на реальном API ядра: `tasks` (`uxTaskGetSystemState` +
+  stack high-water mark по задачам), `mem` (`xPortGetFreeHeapSize`,
+  `xPortGetMinimumEverFreeHeapSize`, `xTaskGetSchedulerState`), `heap`
+  (самотест `pvPortMalloc`/`vPortFree` на 24 блоках с проверкой утечки),
+  `bench` (1 МиБ fill+CRC32 с замером тиков), `load on|off`
+  (`xTaskCreate`/`vTaskDelete` фоновой задачи-нагрузки), `uptime`, `ver`,
+  `clear`, `exit`.
+- В `FreeRTOSConfig.h` включены `configUSE_TRACE_FACILITY`,
+  `INCLUDE_eTaskGetState`, `INCLUDE_uxTaskGetStackHighWaterMark`,
+  `INCLUDE_xTaskGetSchedulerState`; `rtos-x86.elf` пересобран, проверен в QEMU
+  (все команды, скриншот VGA, COM1).
+- Проверен репозиторий `arm7star/NucleusPlus`: в нём нет исходников ядра
+  (`src/` — только `Makefile` и `README.txt` со списком файлов, сборка падает на
+  `nucleus.h`), есть лишь BSP/пример и бинарник `SMDK2440.bin`; полноценный
+  Nucleus Plus под x86 собрать нельзя, поэтому проект остаётся на FreeRTOS.
+- Версия 1.3.0, юнит-тестов 46.
+
 ## Текущее меню загрузки
 1. Локальный диск
 2. Установка Gentoo Linux (PXE) — по умолчанию

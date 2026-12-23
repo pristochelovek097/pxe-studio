@@ -777,6 +777,11 @@ class TestRtosHelpers(unittest.TestCase):
             mgr.stop()
             self.assertFalse((Path(td) / "rtos" / "pxe-rtos.elf").exists())
 
+    def test_x86_console_commands(self):
+        src = (Path(__file__).resolve().parents[1] / "rtos" / "x86" / "main.c").read_text(encoding="utf-8")
+        for needle in ("task_console", "freertos> ", '"tasks"', '"mem"', '"heap"', '"bench"', '"load"', "uxTaskGetSystemState", "pvPortMalloc"):
+            self.assertIn(needle, src)
+
     def test_publish_boot_files(self):
         from pxe_studio import rtos
 

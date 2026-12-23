@@ -471,9 +471,12 @@ FreeRTOS-Plus-TCP в `rtos/.deps` (если сети нет — берутся �
 * **Консоль RTOS-сервера:** последовательный порт UART0 (QEMU `-serial file:`) выводится
   в UI в реальном времени: баннер с версией FreeRTOS, `[net] link up`, `[dhcp]`,
   `[tftp]`, `[http]` и `[rtos] READY`.
-* **Nucleus Plus** (Mentor Graphics / Siemens) — проприетарная RTOS, её исходников в
-  открытом доступе нет, поэтому собран настоящий FreeRTOS; вариант с Nucleus Plus
-  собрать из открытых исходников невозможно.
+* **Nucleus Plus** (Mentor Graphics / Siemens) — проприетарная RTOS. В репозитории
+  `arm7star/NucleusPlus` лежит только BSP/пример приложения (`application/`,
+  `board/`, `cpu/`) и готовый `SMDK2440.bin`; каталог `src/` содержит лишь
+  `Makefile` и `README.txt` со списком ~70 файлов ядра, которых в репозитории нет.
+  Сборка падает на `#include "nucleus.h"`, поэтому собрать Nucleus Plus из этого
+  репозитория невозможно; вариант с ним не реализован.
 * **Файлы:** исходники — `rtos/src/*.c` (сервисы и main), `rtos/config/` (конфиги
   FreeRTOS/FreeRTOS+TCP), `rtos/board/` (startup, syscalls, linker, CMSIS),
   `rtos/demo/` (multiboot и UEFI демо), `rtos/assets/pxe-rtos.ipxe`;
@@ -489,6 +492,15 @@ FreeRTOS-Plus-TCP в `rtos/.deps` (если сети нет — берутся �
   `chainloader`; в PXELINUX пункт пропускается (нет `mboot.c32`). Исходники
   x86-порта — `rtos/x86/` (`boot.S`, `port.c`, `port_asm.S`, `portmacro.h`,
   `FreeRTOSConfig.h`, `main.c`, `link.ld`).
+* **Консоль FreeRTOS (клавиша C):** на экране статуса нажмите **C** (клавиатура
+  PS/2 или COM1) — откроется стандартный экран-баннер FreeRTOS и интерактивная
+  оболочка `freertos> ` с реальными возможностями ядра: `help`, `tasks` (список
+  задач через `uxTaskGetSystemState`: состояние, приоритет, запас стека по
+  high-water mark), `mem` (heap_4: всего/свободно/минимум, задачи, тики),
+  `heap` (самотест: выделить 24 блока, проверить/освободить, проверить утечки),
+  `bench` (1 МиБ fill + CRC32 с замером тиков), `load on|off` (создать/удалить
+  фоновую задачу-нагрузку и увидеть её в `tasks`), `uptime`, `ver`, `clear`,
+  `exit`; Esc возвращает на экран статуса. Ввод дублируется в COM1.
 * **API:** `GET /api/rtos` (полный статус + консоль), `POST /api/rtos/start|stop`,
   `POST /api/rtos/build`, `GET /api/rtos/build`, `POST /api/rtos/client/start`
   (`{"platform": "bios"|"uefi"}`), `POST /api/rtos/client/stop|reset`,
