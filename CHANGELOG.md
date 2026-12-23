@@ -171,6 +171,25 @@
   полноэкранным режимом и подсказками; API `/api/sandbox/*` и статус в `/api/state`.
 - Юнит-тестов 35 (добавлены тесты PPM→PNG и раскладки клавиш), README дополнен.
 
+## 15. PXE-сервер на RTOS (FreeRTOS, C)
+- Отдельный лёгкий PXE-сервер на ядре реального времени **FreeRTOS + FreeRTOS+TCP**
+  (ARM Cortex-M3, MPS2-AN385, SMSC LAN9118) — `rtos/`, собирается из исходников
+  скриптом `scripts/build-rtos.sh` (`arm-none-eabi-gcc`), результат —
+  `data/rtos/pxe-rtos.elf` (~1,6 МБ) и `build.json`.
+- Сервисы прямо на микроконтроллере: DHCP/67 (пул `192.168.50.100–131`, выбор
+  загрузчика BIOS/UEFI/iPXE), TFTP/69 (RRQ, `blksize`/`tsize`/OACK, повторы,
+  эфемерный порт), HTTP/80 (статус-страница и файлы). Адрес `192.168.50.1/24`.
+- В `.rodata` вшиты `undionly.kpxe`, `ipxe.efi`, `pxe-rtos.ipxe` и два демо-пайлоада:
+  `rtos-demo.elf` (32-битный multiboot, цветной VGA-экран) и `rtos-demo.efi`
+  (PE32+ UEFI-приложение). Цепочка: PXE ROM → DHCP → TFTP → iPXE → HTTP → демо.
+- Раздел UI **«RTOS-сервер»**: запуск/остановка сервера, пересборка из исходников,
+  запуск демо-клиента PXE в QEMU (Legacy BIOS или UEFI/OVMF) в изолированном
+  L2-сегменте, экран клиента через QMP, консоль UART сервера, индикаторы DHCP/TFTP/HTTP.
+- Python-менеджер `pxe_studio/rtos.py`, API `/api/rtos*`, статус в `/api/state` → `rtos`,
+  остановка процессов в `App.stop()`. Nucleus Plus не реализован: его исходники
+  проприетарны и недоступны.
+- Юнит-тестов 43 (добавлены тесты RTOS-хелперов), README дополнен.
+
 ## Текущее меню загрузки
 1. Локальный диск
 2. Установка Gentoo Linux (PXE) — по умолчанию

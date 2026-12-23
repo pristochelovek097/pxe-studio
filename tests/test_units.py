@@ -652,5 +652,134 @@ class TestSandboxHelpers(unittest.TestCase):
         with self.assertRaises(sandbox.SandboxError):
             sandbox.resolve_key("", "я", [])
 
+
+class TestRtosHelpers(unittest.TestCase):
+    def test_read_tail(self):
+        from pxe_studio import rtos
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "log.txt"
+            p.write_text("one\r\ntwo\n\n" + "x" * 50 + "\nlast\n", encoding="utf-8")
+            self.assertEqual(rtos.read_tail(p, limit=2, max_line=10), ["x" * 10, "last"])
+            self.assertEqual(rtos.read_tail(p, limit=10, max_bytes=100), ["one", "two", "x" * 50, "last"])
+            self.assertEqual(rtos.read_tail(Path(td) / "missing.txt"), [])
+
+    def test_parse_services(self):
+        from pxe_studio import rtos
+        boot = ["[rtos] FreeRTOS_IPInit ...", "[net] link up: 192.168.50.1/24"]
+        self.assertFalse(rtos.parse_services(boot)["ready"])
+        self.assertFalse(rtos.parse_services(boot)["dhcp"])
+        up = boot + [
+            "[dhcp] listening on UDP/67 (pool 192.168.50.100-131)",
+            "[tftp] listening on UDP/69",
+            "[http] listening on TCP/80",
+        ]
+        svc = rtos.parse_services(up)
+        self.assertTrue(svc["dhcp"] and svc["tftp"] and svc["http"])
+        self.assertFalse(svc["ready"])
+        ready = rtos.parse_services(up + ["[rtos] READY: DHCP/67, TFTP/69, HTTP/80 online"])
+        self.assertTrue(ready["ready"])
+        self.assertFalse(ready["error"])
+        self.assertTrue(rtos.parse_services(up + ["[rtos] ASSERT FAILED at port.c:438"])["error"])
+
+    def test_compact_status_drops_console(self):
+        from pxe_studio import rtos
+        st = {
+            "server_running": True, "client_running": False, "port": 45000,
+            "serial": ["a" * 100], "build_log": ["b"], "client_console": ["c"],
+            "error": "", "services": {"dhcp": True},
+            "available": {"arm_qemu": True}, "serial_extra": 1,
+        }
+        c = rtos._compact_status(st)
+        for key in ("serial", "build_log", "client_console", "serial_extra"):
+            self.assertNotIn(key, c)
+        self.assertTrue(c["server_running"])
+        self.assertEqual(c["port"], 45000)
+
+    def test_compact_status_roundtrip_json(self):
+        import json
+        from pxe_studio import rtos
+        c = rtos._compact_status({"server_running": False, "client_running": False,
+                                  "error": "", "serial": ["x"]})
+        self.assertEqual(json.loads(json.dumps(c))["server_running"], False)
+
+    def test_uefi_firmware(self):
+        from pxe_studio import rtos
+        code, vars_path = rtos.uefi_firmware()
+        self.assertIsInstance(code, str)
+        self.assertIsInstance(vars_path, str)
+        if code:
+            self.assertTrue(Path(code).is_file())
+        if vars_path:
+            self.assertTrue(Path(vars_path).is_file())
+
+    def test_normalize_platform(self):
+        from pxe_studio import rtos
+        self.assertEqual(rtos.RtosManager._normalize_platform(""), "bios")
+        self.assertEqual(rtos.RtosManager._normalize_platform("UEFI"), "uefi")
+        self.assertEqual(rtos.RtosManager._normalize_platform("bios"), "bios")
+        with self.assertRaises(rtos.RtosError):
+            rtos.RtosManager._normalize_platform("arm64")
+
+    def test_manager_idle_status(self):
+        from pxe_studio import rtos
+
+        class FakeApp:
+            pass
+
+        with tempfile.TemporaryDirectory() as td:
+            app = FakeApp()
+            app.data_dir = Path(td)
+            mgr = rtos.RtosManager(app)
+            st = mgr.status(full=True)
+            self.assertFalse(st["server_running"])
+            self.assertFalse(st["client_running"])
+            self.assertFalse(st["elf_exists"])
+            self.assertEqual(st["ip"], "192.168.50.1")
+            self.assertEqual(st["mac"], "02:50:58:45:52:54")
+            self.assertEqual(st["serial"], [])
+            self.assertFalse(st["services"]["dhcp"])
+            c = mgr.compact_status()
+            self.assertNotIn("serial", c)
+            self.assertEqual(mgr.build_status()["build_running"], False)
+            with self.assertRaises(rtos.RtosError):
+                mgr.start_server()  # ELF not built in the empty data dir
+            with self.assertRaises(rtos.RtosError):
+                mgr.start_client("bios")  # server not started
+            with self.assertRaises(rtos.RtosError):
+                mgr.reset_client()
+            with self.assertRaises(rtos.RtosError):
+                mgr.screen_png()
+            mgr.stop()
+            self.assertFalse((Path(td) / "rtos" / "pxe-rtos.elf").exists())
+
+    def test_manager_reads_build_meta(self):
+        import json
+        from pxe_studio import rtos
+
+        class FakeApp:
+            pass
+
+        with tempfile.TemporaryDirectory() as td:
+            app = FakeApp()
+            app.data_dir = Path(td)
+            d = Path(td) / "rtos"
+            d.mkdir(parents=True)
+            (d / "pxe-rtos.elf").write_bytes(b"\x7fELF" + b"\0" * 60)
+            (d / "build.json").write_text(json.dumps({
+                "built_at": "2026-12-23T12:00:00+00:00",
+                "sha256": "a" * 64,
+                "kernel_commit": "c47de1b5fa83",
+                "tcp_commit": "4310dc20eb8b",
+            }), encoding="utf-8")
+            mgr = rtos.RtosManager(app)
+            st = mgr.status()
+            self.assertTrue(st["elf_exists"])
+            self.assertEqual(st["elf_bytes"], 64)
+            self.assertEqual(st["sha256"], "a" * 16)
+            self.assertEqual(st["built_at"], "2026-12-23T12:00:00+00:00")
+            st["serial"].append("mutated")
+            st2 = mgr.status()
+            self.assertEqual(st2["serial"], [])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -10,7 +10,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import firmware, sandbox, tempos
+from . import firmware, rtos, sandbox, tempos
 from .app import App, fmt_size
 from .bootmenu import FIRMWARES
 
@@ -603,6 +603,74 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store, max-age=0")
             self.send_header("X-Sandbox-Width", str(w))
             self.send_header("X-Sandbox-Height", str(h))
+            self.end_headers()
+            if method != "HEAD":
+                try:
+                    self.wfile.write(png)
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True
+            return
+
+        # --- FreeRTOS PXE server + QEMU PXE demo client ----------------
+        if method in ("GET", "HEAD") and path == "/api/rtos":
+            return self._json({"ok": True, **app.rtos.status()})
+
+        if path == "/api/rtos/start" and method == "POST":
+            self._read_json()
+            try:
+                app.rtos.start_server()
+            except rtos.RtosError as e:
+                raise ApiError(400, str(e))
+            return self._json({"ok": True, "rtos": app.rtos.status(), "state": app.snapshot()})
+
+        if path == "/api/rtos/stop" and method == "POST":
+            self._read_json()
+            app.rtos.stop_server()
+            return self._json({"ok": True, "rtos": app.rtos.status(), "state": app.snapshot()})
+
+        if path == "/api/rtos/build" and method == "POST":
+            self._read_json()
+            try:
+                app.rtos.build_start()
+            except rtos.RtosError as e:
+                raise ApiError(400, str(e))
+            return self._json({"ok": True, **app.rtos.build_status(), "state": app.snapshot()})
+
+        if method in ("GET", "HEAD") and path == "/api/rtos/build":
+            return self._json({"ok": True, **app.rtos.build_status(), "rtos": app.rtos.status()})
+
+        if path == "/api/rtos/client/start" and method == "POST":
+            data = self._read_json()
+            try:
+                app.rtos.start_client(str(data.get("platform") or "bios"))
+            except rtos.RtosError as e:
+                raise ApiError(400, str(e))
+            return self._json({"ok": True, "rtos": app.rtos.status(), "state": app.snapshot()})
+
+        if path == "/api/rtos/client/stop" and method == "POST":
+            self._read_json()
+            app.rtos.stop_client()
+            return self._json({"ok": True, "rtos": app.rtos.status(), "state": app.snapshot()})
+
+        if path == "/api/rtos/client/reset" and method == "POST":
+            self._read_json()
+            try:
+                app.rtos.reset_client()
+            except rtos.RtosError as e:
+                raise ApiError(400, str(e))
+            return self._json({"ok": True, "rtos": app.rtos.status(), "state": app.snapshot()})
+
+        if method in ("GET", "HEAD") and path == "/api/rtos/screen":
+            try:
+                png, w, h = app.rtos.screen_png()
+            except (rtos.RtosError, ValueError) as e:
+                raise ApiError(400, str(e))
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.send_header("Cache-Control", "no-store, max-age=0")
+            self.send_header("X-Rtos-Width", str(w))
+            self.send_header("X-Rtos-Height", str(h))
             self.end_headers()
             if method != "HEAD":
                 try:

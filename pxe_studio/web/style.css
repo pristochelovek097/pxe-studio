@@ -648,3 +648,18 @@ table.hosts tr:last-child td { border-bottom: 0; }
   .sandbox-grid { grid-template-columns: 1fr; }
   .sandbox-screen-wrap, .sandbox-placeholder { min-height: 280px; }
 }
+
+/* ---------- RTOS PXE server tab ---------- */
+.rtos-side { gap: 14px; }
+.rtos-block { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--border-soft); }
+.rtos-block:last-of-type { border-bottom: 0; padding-bottom: 0; }
+.rtos-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rtos-services { display: flex; flex-wrap: wrap; gap: 6px; }
+.rtos-svc { opacity: .6; }
+.rtos-svc.on { opacity: 1; }
+.rtos-buttons { display: flex; flex-direction: column; gap: 8px; }
+.rtos-buttons .btn { width: 100%; justify-content: center; }
+.rtos-console-card { margin-top: 16px; padding: 12px 14px; }
+.rtos-console-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+.rtos-console { margin: 0; padding: 12px; max-height: 300px; overflow: auto; background: #050b14; border: 1px solid var(--border); border-radius: 9px; color: #b6f2e6; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+.rtos-err-text { color: #fda4af; }

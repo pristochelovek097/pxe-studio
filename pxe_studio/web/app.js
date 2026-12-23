@@ -74,7 +74,7 @@
   let modalKind = null;
   let spinners = {}; // generic per-action busy flags
 
-  const TAB_TITLES = { hosts: 'Компьютеры', firmware: 'Прошивка', entries: 'Загрузочные записи', files: 'Файлы', playground: 'Песочница', logs: 'Журнал', settings: 'Настройки' };
+  const TAB_TITLES = { hosts: 'Компьютеры', firmware: 'Прошивка', entries: 'Загрузочные записи', files: 'Файлы', playground: 'Песочница', rtos: 'RTOS-сервер', logs: 'Журнал', settings: 'Настройки' };
   const MODE_NAMES = { proxy: 'proxyDHCP', full: 'Полный DHCP', discovery: 'Обнаружение' };
   const FW_ICONS = { ipxe: 'zap', pxelinux: 'terminal', grub2: 'cpu' };
 
@@ -226,6 +226,7 @@
     else if (tab === 'entries') renderEntries();
     else if (tab === 'files') renderFiles();
     else if (tab === 'playground') renderSandbox();
+    else if (tab === 'rtos') renderRtos();
     else if (tab === 'logs') renderLogs();
     else if (tab === 'settings') renderSettings();
   }
@@ -1409,6 +1410,365 @@
       const p = coords(ev);
       sendMouse({ action: 'wheel', x: p.x, y: p.y, button: ev.deltaY < 0 ? 'wheel-up' : 'wheel-down' });
     }, { passive: false });
+  }
+
+  // ---------------------------------------------------------------------
+  // RTOS SERVER — PXE server on FreeRTOS + QEMU PXE demo client
+  // ---------------------------------------------------------------------
+  let rtosFull = null;
+  let rtosLoopActive = false;
+  let rtosScreenLoopActive = false;
+  let rtosBuildWasRunning = false;
+
+  function renderRtos() {
+    const root = $('#tab-rtos');
+    if (!root) return;
+    const r = Object.assign({}, rtosFull || {}, S.rtos || {});
+    const running = !!r.server_running;
+    const clientRunning = !!r.client_running;
+    const buildRunning = !!r.build_running;
+
+    if (!root.dataset.ready) {
+      root.innerHTML = `
+        <div class="section-head">
+          <div>
+            <h1>PXE-сервер на RTOS</h1>
+            <p>Настоящий PXE-сервер на ядре реального времени FreeRTOS (ARM Cortex-M3, MPS2-AN385) в QEMU: DHCP/67, TFTP/69 и HTTP/80 работают прямо на микроконтроллере. Загрузчики iPXE, iPXE-скрипт и демо-ядро вшиты в прошивку. Справа можно запустить демо-клиент PXE и посмотреть его экран.</p>
+          </div>
+          <div class="actions"><span class="chip" id="rtos-state-chip"><span class="ss-dot err"></span>выключен</span></div>
+        </div>
+        <div class="sandbox-grid">
+          <div class="card sandbox-card">
+            <div class="sandbox-screen-wrap" id="rtos-screen-wrap" aria-label="Экран демо-клиента PXE">
+              <img id="rtos-screen" class="sandbox-screen hidden" alt="Экран демо-клиента PXE" draggable="false">
+              <div class="sandbox-placeholder" id="rtos-placeholder">
+                <div class="sandbox-ph-ico">${icon('cpu', 'ico-lg')}</div>
+                <h3 id="rtos-ph-title">Демо-клиент PXE не запущен</h3>
+                <p id="rtos-ph-text">Запустите RTOS-сервер, затем демо-клиент: он пройдёт цепочку PXE ROM → DHCP → TFTP (iPXE) → HTTP (демо-ядро) и покажет экран, загруженный по сети с FreeRTOS-сервера.</p>
+              </div>
+            </div>
+            <div class="sandbox-screen-bar">
+              <span class="hint" id="rtos-res">Экран: —</span>
+              <span class="hint">Цепочка: PXE ROM → DHCP → TFTP → iPXE → HTTP → multiboot</span>
+            </div>
+          </div>
+          <div class="card sandbox-side rtos-side">
+            <div class="rtos-block">
+              <div class="rtos-row"><strong>RTOS-сервер</strong><span class="chip" id="rtos-srv-chip"><span class="ss-dot err"></span>выключен</span></div>
+              <div class="rtos-services" id="rtos-services"></div>
+              <div class="rtos-buttons">
+                <button type="button" class="btn btn-primary" id="rtos-start">${icon('play')} Запустить сервер</button>
+                <button type="button" class="btn" id="rtos-build">${icon('refresh')} Собрать из исходников</button>
+                <button type="button" class="btn btn-danger" id="rtos-stop">${icon('x')} Остановить сервер</button>
+              </div>
+              <div class="hint" id="rtos-build-hint"></div>
+            </div>
+            <div class="rtos-block">
+              <strong>Демо-клиент PXE (QEMU x86_64)</strong>
+              <div class="field">
+                <label for="rtos-platform">Платформа загрузки</label>
+                <select id="rtos-platform">
+                  <option value="bios">Legacy BIOS — undionly.kpxe</option>
+                  <option value="uefi">UEFI — ipxe.efi (OVMF)</option>
+                </select>
+              </div>
+              <div class="rtos-buttons">
+                <button type="button" class="btn btn-primary" id="rtos-client-start">${icon('play')} Запустить клиент</button>
+                <button type="button" class="btn" id="rtos-client-reset" disabled>${icon('refresh')} Перезагрузить</button>
+                <button type="button" class="btn btn-danger" id="rtos-client-stop" disabled>${icon('x')} Остановить клиент</button>
+              </div>
+            </div>
+            <div class="callout info">${icon('info')}<div>Сервер: <code>${esc(r.ip || '192.168.50.1')}</code>, MAC <code>${esc(r.mac || '')}</code>, пул DHCP <code>${esc(r.pool || '')}</code>. Демо-клиент подключён к серверу изолированным виртуальным L2-сегментом QEMU (<code>127.0.0.1:${Number(r.port) || 'авто'}</code>), поэтому реальная сеть и режим DHCP PXE Studio не затрагиваются.</div></div>
+            <div class="callout error hidden" id="rtos-error">${icon('alert')}<div></div></div>
+          </div>
+        </div>
+        <div class="card rtos-console-card">
+          <div class="rtos-console-head"><strong>Консоль RTOS-сервера (UART0)</strong><span class="hint" id="rtos-console-meta">выключена</span></div>
+          <pre class="rtos-console" id="rtos-console">Сервер не запущен.</pre>
+        </div>`;
+      root.dataset.ready = '1';
+      wireRtos(root);
+    }
+
+    const chip = $('#rtos-state-chip', root);
+    if (chip) {
+      if (buildRunning) chip.innerHTML = '<span class="ss-dot warn"></span>сборка…';
+      else if (running && clientRunning) chip.innerHTML = '<span class="ss-dot ok"></span>сервер и клиент работают';
+      else if (running) chip.innerHTML = '<span class="ss-dot ok"></span>сервер работает';
+      else if (r.error) chip.innerHTML = '<span class="ss-dot err"></span>ошибка';
+      else chip.innerHTML = '<span class="ss-dot err"></span>выключен';
+    }
+    const srvChip = $('#rtos-srv-chip', root);
+    if (srvChip) {
+      srvChip.innerHTML = running
+        ? `<span class="ss-dot ok"></span>работает${r.port ? ' · :' + Number(r.port) : ''}`
+        : '<span class="ss-dot err"></span>выключен';
+    }
+
+    const svc = r.services || {};
+    const svcEl = $('#rtos-services', root);
+    if (svcEl) {
+      const defs = [['dhcp', 'DHCP/67'], ['tftp', 'TFTP/69'], ['http', 'HTTP/80']];
+      svcEl.innerHTML = defs.map(([k, label]) =>
+        `<span class="chip rtos-svc ${svc[k] ? 'on' : ''}"><span class="ss-dot ${svc[k] ? 'ok' : 'err'}"></span>${label}</span>`).join('');
+    }
+
+    const avail = r.available || {};
+    const startBtn = $('#rtos-start', root);
+    const stopBtn = $('#rtos-stop', root);
+    const buildBtn = $('#rtos-build', root);
+    if (startBtn) {
+      startBtn.disabled = running || buildRunning || !r.elf_exists || avail.arm_qemu === false;
+      startBtn.title = !r.elf_exists ? 'Сначала соберите сервер из исходников'
+        : avail.arm_qemu === false ? 'Не установлен qemu-system-arm' : '';
+    }
+    if (stopBtn) stopBtn.disabled = !running;
+    if (buildBtn) {
+      buildBtn.disabled = buildRunning || avail.builder === false;
+      buildBtn.title = avail.builder === false ? 'Не установлен arm-none-eabi-gcc' : '';
+      buildBtn.innerHTML = buildRunning ? `${icon('refresh')} Сборка…` : `${icon('refresh')} Собрать из исходников`;
+    }
+    const hint = $('#rtos-build-hint', root);
+    if (hint) {
+      let t;
+      if (buildRunning) t = 'Идёт компиляция FreeRTOS + FreeRTOS+TCP + PXE-сервисов и демо-ядра…';
+      else if (r.build_error) t = r.build_error;
+      else if (r.elf_exists) {
+        t = `pxe-rtos.elf · ${fmtSize(r.elf_bytes)}`;
+        if (r.built_at) t += ` · ${String(r.built_at).replace('T', ' ').replace('+00:00', ' UTC')}`;
+        if (r.sha256) t += ` · sha256 ${String(r.sha256).slice(0, 12)}…`;
+      } else t = 'ELF ещё не собран. Нужны arm-none-eabi-gcc, gcc и ld (для демо-ядра).';
+      hint.textContent = t;
+      hint.className = 'hint' + ((r.build_error || r.error) && !buildRunning ? ' rtos-err-text' : '');
+    }
+
+    const platSel = $('#rtos-platform', root);
+    if (platSel) {
+      platSel.disabled = clientRunning;
+      if (clientRunning && r.platform) platSel.value = r.platform;
+    }
+    const cStart = $('#rtos-client-start', root);
+    const cReset = $('#rtos-client-reset', root);
+    const cStop = $('#rtos-client-stop', root);
+    if (cStart) {
+      cStart.disabled = !running || clientRunning;
+      cStart.title = !running ? 'Сначала запустите RTOS-сервер' : '';
+    }
+    if (cReset) cReset.disabled = !clientRunning;
+    if (cStop) cStop.disabled = !clientRunning;
+
+    const errBox = $('#rtos-error', root);
+    if (errBox) {
+      const errText = r.error || r.build_error || '';
+      errBox.classList.toggle('hidden', !errText);
+      const txt = errBox.querySelector('div:last-child');
+      if (txt) txt.textContent = errText;
+    }
+
+    const con = $('#rtos-console', root);
+    if (con) {
+      const lines = r.serial || [];
+      const txt = lines.length ? lines.join('\n') : (running ? 'Ожидание вывода…' : 'Сервер не запущен.');
+      if (con.textContent !== txt) {
+        const nearBottom = con.scrollHeight - con.scrollTop - con.clientHeight < 40;
+        con.textContent = txt;
+        if (nearBottom) con.scrollTop = con.scrollHeight;
+      }
+    }
+    const cmeta = $('#rtos-console-meta', root);
+    if (cmeta) cmeta.textContent = running ? `UART · ${(r.serial || []).length} строк` : 'выключена';
+
+    const img = $('#rtos-screen', root);
+    const ph = $('#rtos-placeholder', root);
+    if (clientRunning) {
+      if (img && img.getAttribute('src')) {
+        img.classList.remove('hidden');
+        if (ph) ph.classList.add('hidden');
+      } else {
+        if (img) img.classList.add('hidden');
+        if (ph) {
+          ph.classList.remove('hidden');
+          const t = $('#rtos-ph-title', root);
+          const p = $('#rtos-ph-text', root);
+          if (t) t.textContent = 'Загрузка демо-клиента…';
+          if (p) p.textContent = 'Клиент стартует с PXE ROM: DHCP → TFTP (iPXE) → HTTP (демо-ядро). Экран появится через несколько секунд.';
+        }
+      }
+      ensureRtosScreenLoop();
+    } else {
+      if (img) { img.classList.add('hidden'); img.removeAttribute('src'); }
+      const res = $('#rtos-res', root);
+      if (res) res.textContent = 'Экран: —';
+      if (ph) {
+        ph.classList.remove('hidden');
+        const t = $('#rtos-ph-title', root);
+        const p = $('#rtos-ph-text', root);
+        if (t) t.textContent = running ? 'Демо-клиент PXE не запущен' : 'Демо-клиент PXE не запущен';
+        if (p) p.textContent = running
+          ? 'Сервер работает. Выберите платформу справа и нажмите «Запустить клиент» — он загрузится по сети с RTOS-сервера.'
+          : 'Запустите RTOS-сервер, затем демо-клиент: он пройдёт цепочку PXE ROM → DHCP → TFTP (iPXE) → HTTP (демо-ядро) и покажет экран, загруженный по сети с FreeRTOS-сервера.';
+      }
+    }
+    ensureRtosLoop();
+  }
+
+  function ensureRtosLoop() {
+    if (rtosLoopActive) return;
+    rtosLoopActive = true;
+    rtosPollLoop()
+      .catch(() => {})
+      .finally(() => {
+        rtosLoopActive = false;
+        if (tab === 'rtos') ensureRtosLoop();
+      });
+  }
+
+  async function rtosPollLoop() {
+    while (tab === 'rtos') {
+      try {
+        const resp = await fetch('/api/rtos?t=' + Date.now(), { cache: 'no-store' });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (tab !== 'rtos') break;
+          if (rtosBuildWasRunning && !data.build_running) {
+            if (data.build_error) toast('Сборка RTOS-сервера не удалась', 'error');
+            else toast('RTOS-сервер собран из исходников', 'success');
+          }
+          rtosBuildWasRunning = !!data.build_running;
+          rtosFull = data;
+          renderRtos();
+        }
+      } catch (e) { /* сеть недоступна — повторим */ }
+      await new Promise((res) => setTimeout(res, 900));
+    }
+  }
+
+  function ensureRtosScreenLoop() {
+    if (rtosScreenLoopActive) return;
+    rtosScreenLoopActive = true;
+    rtosScreenFrameLoop()
+      .catch(() => {})
+      .finally(() => {
+        rtosScreenLoopActive = false;
+        if (S && S.rtos && S.rtos.client_running && tab === 'rtos') ensureRtosScreenLoop();
+      });
+  }
+
+  async function rtosScreenFrameLoop() {
+    while (S && S.rtos && S.rtos.client_running && tab === 'rtos') {
+      const img = $('#rtos-screen');
+      if (!img) break;
+      let resp;
+      try {
+        resp = await fetch('/api/rtos/screen?t=' + Date.now(), { cache: 'no-store' });
+      } catch (e) {
+        await new Promise((r) => setTimeout(r, 800));
+        continue;
+      }
+      if (!resp.ok) {
+        try {
+          const r = await fetch('/api/rtos?t=' + Date.now(), { cache: 'no-store' });
+          if (r.ok) rtosFull = await r.json();
+        } catch (e) { /* ignore */ }
+        if (tab === 'rtos') renderRtos();
+        break;
+      }
+      let blob;
+      try { blob = await resp.blob(); } catch (e) { break; }
+      if (!(S && S.rtos && S.rtos.client_running && tab === 'rtos')) break;
+      const url = URL.createObjectURL(blob);
+      img.src = url;
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 2500);
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
+
+  function wireRtos(root) {
+    const img = $('#rtos-screen', root);
+    if (img) {
+      img.addEventListener('load', () => {
+        if (!(S && S.rtos && S.rtos.client_running)) return;
+        img.classList.remove('hidden');
+        const ph = $('#rtos-placeholder', root);
+        if (ph) ph.classList.add('hidden');
+        const res = $('#rtos-res', root);
+        if (res) res.textContent = `Экран: ${img.naturalWidth}×${img.naturalHeight}`;
+      });
+    }
+
+    const applyFull = (res) => {
+      if (res && res.rtos) rtosFull = res.rtos;
+      if (res && typeof res.build_running === 'boolean') {
+        rtosFull = Object.assign({}, rtosFull || {}, {
+          build_running: res.build_running,
+          build_error: res.build_error || '',
+          build_started: res.build_started,
+          build_finished: res.build_finished,
+          build_log: res.build_log,
+        });
+        rtosBuildWasRunning = !!res.build_running;
+      }
+      renderRtos();
+    };
+
+    const onClick = (id, fn) => {
+      const btn = $('#' + id, root);
+      if (btn) btn.addEventListener('click', fn);
+    };
+
+    onClick('rtos-start', async () => {
+      try {
+        const res = await api('POST', '/api/rtos/start', {});
+        applyFull(res);
+        toast('RTOS-сервер (FreeRTOS) запущен', 'success');
+      } catch (e) {
+        toast(e.message, 'error');
+        renderRtos();
+      }
+    });
+
+    onClick('rtos-stop', async () => {
+      try {
+        const res = await api('POST', '/api/rtos/stop', {});
+        applyFull(res);
+        toast('RTOS-сервер остановлен', 'success');
+      } catch (e) { toast(e.message, 'error'); renderRtos(); }
+    });
+
+    onClick('rtos-build', async () => {
+      try {
+        const res = await api('POST', '/api/rtos/build', {});
+        applyFull(res);
+        rtosBuildWasRunning = true;
+        toast('Сборка RTOS-сервера запущена', 'success');
+      } catch (e) { toast(e.message, 'error'); renderRtos(); }
+    });
+
+    onClick('rtos-client-start', async () => {
+      const sel = $('#rtos-platform', root);
+      const platform = sel ? sel.value : 'bios';
+      try {
+        const res = await api('POST', '/api/rtos/client/start', { platform });
+        applyFull(res);
+        toast('Демо-клиент PXE запускается…', 'success');
+      } catch (e) { toast(e.message, 'error'); renderRtos(); }
+    });
+
+    onClick('rtos-client-stop', async () => {
+      try {
+        const res = await api('POST', '/api/rtos/client/stop', {});
+        applyFull(res);
+        toast('Демо-клиент остановлен', 'success');
+      } catch (e) { toast(e.message, 'error'); renderRtos(); }
+    });
+
+    onClick('rtos-client-reset', async () => {
+      try {
+        const res = await api('POST', '/api/rtos/client/reset', {});
+        applyFull(res);
+        toast('Демо-клиент перезагружается', 'success');
+      } catch (e) { toast(e.message, 'error'); renderRtos(); }
+    });
   }
 
   // ---------------------------------------------------------------------

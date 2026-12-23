@@ -3,14 +3,16 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?logo=python&logoColor=white)](https://www.python.org/)
 [![Stdlib only](https://img.shields.io/badge/dependencies-none-2ea44f)](#быстрый-старт)
 [![Platform](https://img.shields.io/badge/PXE-Legacy%20BIOS%20%2B%20UEFI%20x86__64-0b7285)](#uefi-x86_64-и-переключатель-bios--uefi)
-[![Tests](https://img.shields.io/badge/tests-35%2F35-success)](#тесты)
+[![Tests](https://img.shields.io/badge/tests-43%2F43-success)](#тесты)
 
 PXE-сервер с веб-интерфейсом на русском языке для **Legacy BIOS и UEFI x86_64**:
 iPXE / PXELINUX / GRUB 2, меню загрузки, DHCP/proxyDHCP, TFTP, HTTP, NAT,
 **Gentoo Live**, **автоустановка Gentoo**, **TempOS** (диск не трогается, данные на сервере),
 **сетевой SSD по iSCSI** с CoW-снапшотами, **облачный режим со сбросом через час**,
 **wimboot для Windows**, **CHAP**, **профили хостов**, **netconsole** в реальном времени
-и **песочница в браузере** — виртуальный ПК на QEMU/KVM прямо в веб-интерфейсе.
+**песочница в браузере** — виртуальный ПК на QEMU/KVM прямо в веб-интерфейсе,
+и **PXE-сервер на RTOS** — отдельный лёгкий PXE-сервер на ядре реального времени
+**FreeRTOS** (C, ARM Cortex-M3, DHCP/TFTP/HTTP прямо на микроконтроллере в QEMU).
 
 Написано на чистом Python 3 (только стандартная библиотека), без внешних зависимостей.
 В `vendor/` лежат загрузчики (iPXE BIOS/UEFI, SYSLINUX 6.03, GRUB 2 BIOS/UEFI, wimboot).
@@ -30,6 +32,7 @@ iPXE / PXELINUX / GRUB 2, меню загрузки, DHCP/proxyDHCP, TFTP, HTTP,
 - [TempOS, сетевой SSD (iSCSI), CoW, облако, другие ОС](#tempOS--попробовать-систему-не-трогая-диск)
 - [Windows wimboot, профили хостов, netconsole](#установка-windows-по-сети-wimboot--sanhook-iscsi)
 - [Песочница: виртуальный ПК в браузере](#песочница-виртуальный-пк-в-браузере)
+- [PXE-сервер на RTOS (FreeRTOS)](#pxe-сервер-на-rtos-freertos)
 - [Веб-интерфейс, файлы, API, безопасность, тесты](#веб-интерфейс)
 - [CHANGELOG.md](CHANGELOG.md)
 
@@ -60,6 +63,13 @@ initrd Gentoo), `gentoo-image.squashfs`, `stage3-amd64-openrc.tar.xz`,
 `qemu-system-x86_64` / `qemu-kvm`); доступ к `/dev/kvm` даёт аппаратное ускорение,
 без него QEMU работает в режиме TCG (медленнее). Песочница не обязательна для
 остальных функций сервера.
+
+Для **PXE-сервера на RTOS** (раздел «RTOS-сервер») нужны `qemu-system-arm` и
+`qemu-system-x86_64`, а для пересборки из исходников — `arm-none-eabi-gcc` (newlib-nano),
+`gcc`/`ld` (сборка 32-битного демо-ядра), `lld-link` и `x86_64-w64-mingw32-gcc` (или
+`clang`) для UEFI-демо; UEFI-клиент использует прошивку OVMF (`edk2-ovmf`), если она
+установлена. Готовый образ `data/rtos/pxe-rtos.elf` собирается командой
+`./scripts/build-rtos.sh` (или кнопкой «Собрать из исходников» во вкладке).
 
 Откройте в браузере: **http://127.0.0.1:8081/** (или `http://<IP-сервера>:8081/`
 с другого компьютера).
@@ -428,6 +438,52 @@ QEMU/KVM, экран которого транслируется прямо в �
   `POST /api/sandbox/mouse` (`action`, `x`, `y`, `button`), `GET /api/sandbox/screen`
   (PNG), статус — в `GET /api/state` → `sandbox`.
 
+### PXE-сервер на RTOS (FreeRTOS)
+
+В меню слева есть раздел **«RTOS-сервер»** — это не Python-сервис, а отдельный
+самостоятельный PXE-сервер, написанный на C и работающий на ядре реального времени
+**FreeRTOS** поверх **FreeRTOS+TCP** на **ARM Cortex-M3** (плата MPS2-AN385 / QEMU
+`mps2-an385`, сетевой контроллер SMSC LAN9118). Он собирается из исходников
+скриптом `scripts/build-rtos.sh`: клонируются закреплённые коммиты FreeRTOS-Kernel и
+FreeRTOS-Plus-TCP в `rtos/.deps` (если сети нет — берутся из `~/.cache/...`), затем
+`arm-none-eabi-gcc` компилирует ядро, стек TCP/IP и сервисы в один образ
+`data/rtos/pxe-rtos.elf` (~1,6 МБ, влезает во flash MPS2 4 МБ).
+
+* **Сервисы на микроконтроллере:** DHCP-сервер (UDP/67, статический пул
+  `192.168.50.100–131`, опции 1/3/6/15/51/54/66/67), TFTP-сервер (UDP/69, RRQ,
+  `blksize`/`tsize`/OACK, повторы, эфемерный порт на передачу) и HTTP-сервер
+  (TCP/80, статус-страница и файлы). Сервер имеет адрес `192.168.50.1/24` и MAC
+  `02:50:58:45:52:54` — это отдельная сеть, не затрагивающая `enp1s0` и DHCP PXE Studio.
+* **Вшитые в прошивку файлы:** `undionly.kpxe` (iPXE BIOS), `ipxe.efi` (iPXE UEFI),
+  скрипт `pxe-rtos.ipxe`, демо-ядро `rtos-demo.elf` (multiboot x86) и UEFI-демо
+  `rtos-demo.efi` (PE32+ EFI application). Они лежат в `.rodata` через `.incbin`,
+  поэтому серверу не нужна файловая система.
+* **Выбор загрузчика в DHCP:** обычный PXE/BIOS-клиент получает `undionly.kpxe`,
+  UEFI-клиент (option 93 = 7/9) — `ipxe.efi`, а iPXE (option 77 = `iPXE`) — скрипт
+  `pxe-rtos.ipxe`. Скрипт по HTTP скачивает демо-ядро с этого же микроконтроллера:
+  BIOS-клиент запускает `rtos-demo.elf` (multiboot), UEFI-клиент — `rtos-demo.efi`.
+* **Демо-клиент в браузере:** кнопка «Запустить клиент» поднимает
+  `qemu-system-x86_64` с PXE-ROM (`-boot n`) в изолированном виртуальном L2-сегменте
+  (`-netdev socket,listen/connect=127.0.0.1:<порт>`, без моста и root). Экран клиента
+  снимается через QMP и транслируется в UI (~3 к/с), как в «Песочнице». Платформа —
+  Legacy BIOS или UEFI (OVMF). Цепочка: PXE ROM → DHCP → TFTP (iPXE) → HTTP (демо) →
+  цветной экран демо-ядра.
+* **Консоль RTOS-сервера:** последовательный порт UART0 (QEMU `-serial file:`) выводится
+  в UI в реальном времени: баннер с версией FreeRTOS, `[net] link up`, `[dhcp]`,
+  `[tftp]`, `[http]` и `[rtos] READY`.
+* **Nucleus Plus** (Mentor Graphics / Siemens) — проприетарная RTOS, её исходников в
+  открытом доступе нет, поэтому собран настоящий FreeRTOS; вариант с Nucleus Plus
+  собрать из открытых исходников невозможно.
+* **Файлы:** исходники — `rtos/src/*.c` (сервисы и main), `rtos/config/` (конфиги
+  FreeRTOS/FreeRTOS+TCP), `rtos/board/` (startup, syscalls, linker, CMSIS),
+  `rtos/demo/` (multiboot и UEFI демо), `rtos/assets/pxe-rtos.ipxe`;
+  сборка — `scripts/build-rtos.sh`; менеджер — `pxe_studio/rtos.py`; результат —
+  `data/rtos/pxe-rtos.elf` и `build.json` (коммиты ядер, sha256, размеры ассетов).
+* **API:** `GET /api/rtos` (полный статус + консоль), `POST /api/rtos/start|stop`,
+  `POST /api/rtos/build`, `GET /api/rtos/build`, `POST /api/rtos/client/start`
+  (`{"platform": "bios"|"uefi"}`), `POST /api/rtos/client/stop|reset`,
+  `GET /api/rtos/screen` (PNG); краткий статус — в `GET /api/state` → `rtos`.
+
 ### Почему «VGA-разрешение» и как его поднять
 
 В ядре Gentoo Live (`gentoo-kernel`) нет DRM/KMS-драйверов (`CONFIG_DRM` не включён) — только
@@ -558,6 +614,8 @@ pxe-studio/
 │   ├── netutil.py          # интерфейсы, ARP-скан, Wake-on-LAN, OUI
 │   ├── tempos.py           # TempOS: NFS-экспорт, overlay-образы и сетевые SSD по MAC
 │   ├── iscsi.py            # iSCSI-цель для сетевых SSD (чистый Python)
+│   ├── sandbox.py          # песочница: QEMU/KVM, QMP, PPM→PNG, клавиатура/мышь
+│   ├── rtos.py             # PXE-сервер на FreeRTOS: QEMU ARM + демо-клиент + сборка
 │   ├── web.py              # HTTP-сервер: UI, API, SSE, раздача файлов
 │   ├── __main__.py         # CLI
 │   └── web/                # index.html, app.js, style.css, favicon.svg
@@ -567,7 +625,15 @@ pxe-studio/
 ├── tests/
 │   ├── test_units.py       # юнит-тесты (unittest)
 │   └── qemu_integration.py # e2e-загрузка в QEMU внутри unshare -Urn
-├── scripts/                # (пусто, место для ваших скриптов)
+├── rtos/                   # PXE-сервер на FreeRTOS (C, Cortex-M3)
+│   ├── src/                # main.c, dhcp_server.c, tftp_server.c, http_server.c
+│   ├── config/             # FreeRTOSConfig.h, FreeRTOSIPConfig.h
+│   ├── board/              # startup.c, syscalls.c, mps2_m3.ld, CMSIS
+│   ├── demo/               # демо-ядро: boot.S/demo.c (multiboot) и demo_efi.c (UEFI)
+│   ├── assets/             # pxe-rtos.ipxe (iPXE-скрипт)
+│   └── Makefile            # обёртка над scripts/build-rtos.sh
+├── scripts/
+│   ├── build-rtos.sh       # сборка FreeRTOS + FreeRTOS+TCP + PXE-сервисов в ELF
 └── data/                   # данные сервера (создаётся автоматически)
     ├── config.json
     ├── tempos/<mac>/overlay.img  # сохранённые системы TempOS (NFS-экспорт)
@@ -601,6 +667,13 @@ pxe-studio/
 | POST | `/api/sandbox/key` | `{"code": "KeyA", "key": "a", "mods": ["ctrl"]}` — клавиша в ВМ |
 | POST | `/api/sandbox/mouse` | `{"action": "click", "x": 0.5, "y": 0.5, "button": "left"}` — мышь в ВМ |
 | GET | `/api/sandbox/screen` | текущий кадр экрана ВМ (PNG) |
+| GET | `/api/rtos` | полный статус RTOS-сервера и демо-клиента: сервисы, сборка, консоль UART |
+| POST | `/api/rtos/start` / `/api/rtos/stop` | запустить / остановить PXE-сервер на FreeRTOS (QEMU ARM) |
+| POST | `/api/rtos/build` | пересобрать `data/rtos/pxe-rtos.elf` из исходников (асинхронно) |
+| GET | `/api/rtos/build` | статус и журнал сборки |
+| POST | `/api/rtos/client/start` | `{"platform": "bios"\|"uefi"}` — запустить демо-клиент PXE |
+| POST | `/api/rtos/client/stop` / `/api/rtos/client/reset` | остановить / перезагрузить демо-клиент |
+| GET | `/api/rtos/screen` | экран демо-клиента (PNG) |
 | POST | `/api/scan` | активный ARP-скан (нужен root) |
 | POST | `/api/wol` | `{"mac": "..."}` — Wake-on-LAN |
 | POST | `/api/logs/clear` | очистить журнал |
@@ -631,6 +704,10 @@ pxe-studio/
 * Песочница запускает только Linux-записи из конфигурации через QEMU с изолированной
   user-mode сетью; доступа к файлам хоста у гостя нет. API, как и остальной интерфейс,
   без аутентификации — не публикуйте порт 8081 в недоверенную сеть.
+* RTOS-сервер и демо-клиент общаются только через изолированный виртуальный L2-сегмент
+  QEMU на `127.0.0.1`; реальные интерфейсы хоста и сеть `enp1s0` не используются.
+  Вшитые в образ загрузчики и демо-ядра неизменяемы; сборка запускает локальный
+  `scripts/build-rtos.sh` (только по кнопке из UI).
 
 ---
 
@@ -647,7 +724,9 @@ python3 -m unittest discover -s tests -v
 offer/ack/nak/release/decline/inform/relay, UEFI/IPXE, переключатель платформ,
 истечение аренды), TFTP (скачивание, blksize/tsize, fallback `pxelinux.cfg/*`, защита от
 traversal), песочница (PPM→PNG чистым Python, валидация изображений, раскладка
-клавиш/модификаторов QKeyCode).
+клавиш/модификаторов QKeyCode), RTOS-сервер (хвост журнала, разбор готовности
+DHCP/TFTP/HTTP по консоли, компактный статус без буферов, чтение метаданных сборки,
+платформы BIOS/UEFI, безопасное поведение менеджера без QEMU).
 
 Интеграционная загрузка в QEMU (Legacy BIOS, реальное ядро Alpine по сети) внутри
 изолированного network namespace — нужен root в `unshare` (на обычной машине работает

@@ -21,3 +21,7 @@ venv/
 .DS_Store
 *.swp
 *~
+
+# RTOS PXE server build artifacts and fetched FreeRTOS sources
+/rtos/build/
+/rtos/.deps/

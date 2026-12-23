@@ -1,0 +1,33 @@
+#!ipxe
+echo
+echo PXE Studio RTOS (FreeRTOS) boot script from 192.168.50.1
+echo Chain: DHCP -> TFTP -> iPXE -> HTTP -> multiboot ELF
+echo
+menu PXE Studio RTOS
+item --gap -- Network boot served by FreeRTOS on ARM Cortex-M3
+item demo   Boot RTOS demo kernel (HTTP from 192.168.50.1)
+item info   Server information
+item reboot Reboot PXE client
+choose --default demo --timeout 2000 target || goto demo
+:demo
+iseq ${platform} efi && goto demo_efi || goto demo_bios
+:demo_bios
+kernel http://192.168.50.1/rtos-demo.elf
+boot
+:demo_efi
+chain http://192.168.50.1/rtos-demo.efi || goto fail
+boot
+:fail
+echo
+nhalt
+:info
+echo
+echo Services on 192.168.50.1:
+echo   UDP 67  DHCP server      (this client got its address from it)
+echo   UDP 69  TFTP server      (undionly.kpxe, ipxe.efi, this script)
+echo   TCP 80  HTTP server      (status page + rtos-demo.elf + rtos-demo.efi)
+echo
+sleep 4
+goto menu
+:reboot
+reboot

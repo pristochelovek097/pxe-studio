@@ -17,7 +17,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from . import __version__, bootmenu, firmware, iscsi, netconsole, netutil, sandbox, tempos
+from . import __version__, bootmenu, firmware, iscsi, netconsole, netutil, rtos, sandbox, tempos
 from .bootmenu import FIRMWARES, FIRMWARE_ORDER
 from .dhcp import DHCPCore, DHCPService
 from .tftp import TFTPServer
@@ -184,6 +184,7 @@ class App:
         else:
             self.add_log("error", f"Netconsole не запущен: {self.netconsole.error}", bump=False)
         self.sandbox = sandbox.SandboxManager(self)
+        self.rtos = rtos.RtosManager(self)
 
     # ------------------------------------------------------------------
     # config
@@ -439,6 +440,11 @@ class App:
 
     def stop(self) -> None:
         self._stopped = True
+        if getattr(self, "rtos", None) is not None:
+            try:
+                self.rtos.stop()
+            except Exception:
+                pass
         if getattr(self, "sandbox", None) is not None:
             try:
                 self.sandbox.stop()
@@ -1410,6 +1416,7 @@ class App:
             },
             "tempos": self._tempos_snapshot(),
             "sandbox": self.sandbox.status() if getattr(self, "sandbox", None) is not None else {"running": False},
+            "rtos": self.rtos.compact_status() if getattr(self, "rtos", None) is not None else {"server_running": False, "client_running": False},
             "limits": {"http_port": self.http_port},
         }
 
