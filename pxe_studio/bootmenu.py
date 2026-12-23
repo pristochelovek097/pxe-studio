@@ -265,11 +265,14 @@ def generate_ipxe(cfg: dict, server_ip: str, http_port: int, host_mac: str = "")
             lines.append("boot || goto start")
         elif t == "rtos":
             lines.append("echo Loading PXE Studio RTOS demo (FreeRTOS)")
-            lines.append(f"iseq ${{platform}} efi && goto boot{i}_efi")
+            # NOTE: iseq returns -ERANGE when the values differ; without an
+            # explicit handler that error aborts the whole iPXE script.  The
+            # "|| goto ..._bios" branch is what keeps BIOS clients booting.
+            lines.append(f"iseq ${{platform}} efi || goto boot{i}_bios")
+            lines.append(f"chain {base}/files/rtos-demo.efi || goto start")
+            lines.append(f":boot{i}_bios")
             lines.append(f"kernel {base}/files/rtos-x86.elf")
             lines.append("boot || goto start")
-            lines.append(f":boot{i}_efi")
-            lines.append(f"chain {base}/files/rtos-demo.efi || goto start")
         elif t == "iscsi":
             if e.get("cloud"):
                 lines.append("echo Loading OS from TempOS CLOUD SSD (auto-wipe after 1 hour)")

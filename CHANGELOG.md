@@ -197,6 +197,10 @@
   `pxCurrentTCB`, software-yield `int 0x81`, heap_4, три демо-задачи и VGA/COM1
   консоль. Проверено в QEMU: тики идут, задачи переключаются, на экране живой
   статус FreeRTOS V11.1.0+.
+- Исправлен запуск пункта FreeRTOS из основного меню BIOS: строка
+  `iseq ${platform} efi && goto ...` завершалась ошибкой `-ERANGE` («Result too
+  large») и обрывала весь iPXE-скрипт до загрузки ядра; теперь используется
+  `iseq ${platform} efi || goto bootN_bios` (как в `pxe-rtos.ipxe`).
 - Юнит-тестов 45 (добавлены тесты RTOS-хелперов и пункта меню FreeRTOS), README дополнен.
 
 ## Текущее меню загрузки

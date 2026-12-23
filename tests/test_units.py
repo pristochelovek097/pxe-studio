@@ -186,9 +186,11 @@ class TestBootmenu(unittest.TestCase):
         self.assertEqual([e["id"] for e in eff], ["local", "r"])
         ipxe = bootmenu.generate_ipxe(cfg, "192.168.100.1", 8081)
         self.assertIn("item boot1 FreeRTOS - demo", ipxe)
-        self.assertIn("iseq ${platform} efi && goto boot1_efi", ipxe)
-        self.assertIn("kernel http://192.168.100.1:8081/files/rtos-x86.elf", ipxe)
-        self.assertIn(":boot1_efi\nchain http://192.168.100.1:8081/files/rtos-demo.efi || goto start", ipxe)
+        self.assertIn("iseq ${platform} efi || goto boot1_bios", ipxe)
+        # bare "iseq ... &&" would abort the script on BIOS with -ERANGE
+        self.assertNotIn("iseq ${platform} efi &&", ipxe)
+        self.assertIn("chain http://192.168.100.1:8081/files/rtos-demo.efi || goto start", ipxe)
+        self.assertIn(":boot1_bios\nkernel http://192.168.100.1:8081/files/rtos-x86.elf\nboot || goto start", ipxe)
         self.assertTrue(all(ord(c) < 128 for c in ipxe))
         # PXELINUX cannot boot the multiboot/EFI payload: entry is skipped
         px = bootmenu.generate_pxelinux(cfg)
