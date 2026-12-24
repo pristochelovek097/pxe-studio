@@ -227,12 +227,18 @@
 
 ## Текущее меню загрузки
 1. Локальный диск
-2. Установка Gentoo Linux (PXE) — по умолчанию
+2. Установка Gentoo Linux (PXE)
 3. Автоустановка Gentoo (СТЕРЕТЬ ДИСК!)
-4. TempOS — попробовать систему (данные на сервере)
-5. TempOS — загрузить ОС с сетевого SSD (iSCSI)
-6. TempOS Облако — установка ОС на iSCSI (сброс через 1 час)
-7. TempOS Облако — загрузить ОС с iSCSI (сброс через 1 час)
+4. Автоустановка Debian 13 (СТЕРЕТЬ ДИСК!)
+5. Автоустановка Ubuntu Server 26.04 (СТЕРЕТЬ ДИСК, 6+ ГБ ОЗУ!)
+6. Автоустановка Arch Linux (СТЕРЕТЬ ДИСК, 4+ ГБ ОЗУ!)
+7. Автоустановка Linux Mint 27 (СТЕРЕТЬ ДИСК, 6+ ГБ ОЗУ!)
+8. Автоустановка FreeBSD 15.2 (СТЕРЕТЬ ДИСК!)
+9. TempOS — попробовать систему (данные на сервере)
+10. TempOS — загрузить ОС с сетевого SSD (iSCSI)
+11. TempOS Облако — установка ОС на iSCSI (сброс через 1 час)
+12. TempOS Облако — загрузить ОС с iSCSI (сброс через 1 час)
+13. FreeRTOS x86 — загрузка ядра — по умолчанию
 
 ## 17. Переносимый CLI и статическая сборка (v1.4.0)
 - Новый терминальный интерфейс `pxe_studio/cli.py`: команды `init` (в т.ч.
@@ -252,3 +258,49 @@
   получил `apply_ip`/`restart` для безопасной настройки без немедленного bind.
 - Юнит-тесты CLI (init, файлы, записи, прошивки, меню, интерактивный мастер,
   сокращённые пулы): всего 50 тестов, все проходят. Версия 1.4.0.
+
+## 18. Автоустановка Debian 13, Ubuntu 26.04, Arch, Mint 27 и FreeBSD 15.2
+- В меню добавлены пять реальных автоматических установок по сети (не просто
+  интерактивный netboot); существующие пункты и порядок сохранены, по умолчанию
+  остаётся **FreeRTOS x86**. Новые пункты явно предупреждают о стирании диска.
+- **Debian 13.8 (trixie)**: netboot-ядро `debian-linux` + `debian-initrd.gz`,
+  preseed `data/tftp/debian-preseed.cfg` по HTTP (`auto=true priority=critical
+  url={http}/files/debian-preseed.cfg ip=dhcp ---`). Авторазметка `/dev/sda`,
+  `root` / `pxe` и `pxe` / `pxe` (sudo), hostname `debian-auto`, SSH и базовые пакеты.
+- **Ubuntu Server 26.04.1 LTS**: netboot-ядро `ubuntu-vmlinuz` + `ubuntu-initrd`,
+  полный ISO `ubuntu-26.04.1-live-server-amd64.iso` по `iso-url=`, cloud-init
+  autoinstall из `user-data` / `meta-data` на `{http}/files/`
+  (`ds=nocloud-net;s={http}/files/`). Разметка `direct` по самому большому диску,
+  пользователь `pxe` / `pxe` с sudo без пароля, SSH, перезагрузка; нужно ~6+ ГБ ОЗУ.
+- **Arch Linux (rolling, 2026.12.01)**: `arch-vmlinuz-linux`,
+  `arch-initramfs-linux.img`, `arch-airootfs.sfs`; из-за отсутствия вложенных путей
+  `/files/` в HTTP-сервере используется обходной URL `arch-airootfs.sfs?x=`.
+  Скрипт `autoinstall/arch-install.sh` (`/files/arch-install.sh`) ставит GPT
+  (BIOS boot 1 МиБ + ESP 1 ГиБ + ext4 `/`), `pacstrap` с ядром, GRUB, NetworkManager,
+  OpenSSH и sudo; `root` / `pxe` или `rootpw=...`, `pxe` / `pxe`, параметры
+  `targetdisk=`, `hostname=`. Лог `/tmp/arch-autoinstall.log`.
+- **Linux Mint 27 Cinnamon**: собран патченый `mint-initrd.lz` скриптом
+  `scripts/build-mint-initrd.py` (основной cpio: casper-хук
+  `casper-bottom/61pxe_mint_autoinstall` в `ORDER` и headless-драйвер
+  `/opt/pxe-mint-autoinstall/mint-installer.py`). Хук по `mint-autoinstall` создаёт
+  systemd-сервис и отключает графический вход; драйвер использует настоящий
+  `/usr/lib/live-installer/installer.py` с headless-заменой `partitioning`
+  (GPT, FAT32 ESP, ext4 `/`, в BIOS 1 МиБ `bios_grub`). Загрузка ядра
+  `mint-vmlinuz` и полного ISO по `iso-url=` требует ~6+ ГБ ОЗУ. Параметры:
+  `mintdisk=`, `mintuser=`, `mintpass=`, `minthost=`, `mintlang=`, `minttz=`,
+  `mintswap=`, `mintpower=reboot|poweroff`; лог `/var/log/pxe-mint-autoinstall.log`.
+- **FreeBSD 15.2**: `freebsd-15.2-autoinstall.iso` пересобран из `bootonly` с
+  `/etc/installerconfig` и встроенными в `/usr/freebsd-dist/` файлами `MANIFEST`,
+  `kernel.txz`, `base.txz` (SHA-256 сверены с `MANIFEST`), поэтому установка идёт
+  офлайн без интерактивного `mirrorselect`. `PARTITIONS=DEFAULT` стирает первый
+  подходящий диск; создаются `root` / `pxe`, `pxe` / `pxe` (wheel), hostname
+  `pxe-freebsd`, DHCP, `sshd` с входом по паролю. El Torito-записи BIOS и UEFI есть.
+- **GRUB 2 и `;` в cmdline**: `bootmenu.generate_grub2` теперь экранирует `;` как
+  `\;` (GRUB трактует его как разделитель команд), тогда как iPXE и PXELINUX
+  получают `ds=nocloud-net;s=...` без изменений. Добавлен юнит-тест
+  `test_cmdline_semicolon_escaping`; всего 51 тест, все проходят.
+- **Проверка**: все файлы `/files/*` отдаются с HTTP 200, Range — 206; `boot.ipxe`
+  содержит новые пункты; по TFTP `pxelinux.cfg/default` и `boot.ipxe` передают `;`
+  как есть, `grub/grub.cfg` и `grub/grub-uefi.cfg` — с `\;`. Вложенных файлов в
+  `data/tftp` (кроме штатных каталогов загрузчиков) нет. Полные QEMU-установки
+  Mint/Ubuntu не запускались из-за нехватки ОЗУ на хосте (нужно 5–6 ГБ).

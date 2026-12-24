@@ -377,6 +377,11 @@ def generate_grub2(cfg: dict, server_ip: str = "", http_port: int = 0, uefi: boo
             kernel = e["kernel"]
             initrd = (e.get("initrd") or "").strip()
             cmd = render_cmdline(e.get("cmdline", ""), server_ip, http_port)
+            # GRUB treats an unescaped semicolon as a command separator, while
+            # iPXE/PXELINUX only treat a standalone ";" token as one.  Escape
+            # semicolons here so values such as cloud-init's
+            # "ds=nocloud-net;s=http://..." reach the kernel intact.
+            cmd = cmd.replace(";", "\\;")
             parts = [f"linux {dev}/{kernel}"]
             if initrd:
                 parts.append(f"initrd={initrd}")

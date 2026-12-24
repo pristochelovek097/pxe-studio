@@ -3,11 +3,12 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?logo=python&logoColor=white)](https://www.python.org/)
 [![Stdlib only](https://img.shields.io/badge/dependencies-none-2ea44f)](#быстрый-старт)
 [![Platform](https://img.shields.io/badge/PXE-Legacy%20BIOS%20%2B%20UEFI%20x86__64-0b7285)](#uefi-x86_64-и-переключатель-bios--uefi)
-[![Tests](https://img.shields.io/badge/tests-45%2F45-success)](#тесты)
+[![Tests](https://img.shields.io/badge/tests-51%2F51-success)](#тесты)
 
 PXE-сервер с веб-интерфейсом на русском языке для **Legacy BIOS и UEFI x86_64**:
 iPXE / PXELINUX / GRUB 2, меню загрузки, DHCP/proxyDHCP, TFTP, HTTP, NAT,
-**Gentoo Live**, **автоустановка Gentoo**, **TempOS** (диск не трогается, данные на сервере),
+**Gentoo Live**, **автоустановка Gentoo**, **автоустановка Debian 13, Ubuntu Server 26.04,
+Arch Linux, Linux Mint 27 и FreeBSD 15.2**, **TempOS** (диск не трогается, данные на сервере),
 **сетевой SSD по iSCSI** с CoW-снапшотами, **облачный режим со сбросом через час**,
 **wimboot для Windows**, **CHAP**, **профили хостов**, **netconsole** в реальном времени
 **песочница в браузере** — виртуальный ПК на QEMU/KVM прямо в веб-интерфейсе,
@@ -29,6 +30,7 @@ iPXE / PXELINUX / GRUB 2, меню загрузки, DHCP/proxyDHCP, TFTP, HTTP,
 - [Быстрый старт](#быстрый-старт)
 - [Режимы DHCP](#режимы-dhcp)
 - [Gentoo Live, автоустановка и UEFI](#как-загрузить-gentoo-по-сети-уже-готово)
+- [Автоустановка Debian, Ubuntu, Arch, Mint и FreeBSD](#автоустановка-debian-ubuntu-arch-mint-и-freebsd-стирает-диск)
 - [TempOS, сетевой SSD (iSCSI), CoW, облако, другие ОС](#tempOS--попробовать-систему-не-трогая-диск)
 - [Windows wimboot, профили хостов, netconsole](#установка-windows-по-сети-wimboot--sanhook-iscsi)
 - [Песочница: виртуальный ПК в браузере](#песочница-виртуальный-пк-в-браузере)
@@ -254,6 +256,84 @@ ip=dhcp rd.neednet=1 rd.live.overlay.nouserconfirmprompt cdroot vga=791 autogent
 По умолчанию автоустановка **не** выбрана пунктом меню по умолчанию (чтобы случайно не
 стереть диск) — выберите её в меню iPXE/PXELINUX/GRUB или назначьте записью по умолчанию
 во вкладке «Записи».
+
+### Автоустановка Debian, Ubuntu, Arch, Mint и FreeBSD (стирает диск!)
+
+В меню добавлены пять полностью автоматических установок (не по умолчанию). Все они
+**стирают целевой диск без дополнительных вопросов** — используйте только на тестовых
+или предназначенных для переустановки машинах. Загрузчики и ядра лежат в `data/tftp/`
+как файлы верхнего уровня, шаблоны ответов — в `autoinstall/`, файлы ответов отдаются
+по HTTP из `data/tftp/`.
+
+| Пункт меню | Установщик | Что стирает | Учётные записи | Требования |
+|---|---|---|---|---|
+| Автоустановка Debian 13 (СТЕРЕТЬ ДИСК!) | netboot d-i + preseed | `/dev/sda` | `root` / `pxe`, `pxe` / `pxe` (sudo) | сеть до `deb.debian.org` |
+| Автоустановка Ubuntu Server 26.04 (СТЕРЕТЬ ДИСК, 6+ ГБ ОЗУ!) | live-server ISO + cloud-init autoinstall | самый большой диск | `pxe` / `pxe` (sudo без пароля); root заблокирован | 6+ ГБ ОЗУ (ISO скачивается в RAM) |
+| Автоустановка Arch Linux (СТЕРЕТЬ ДИСК, 4+ ГБ ОЗУ!) | archiso + `arch-install.sh` | самый большой неразъёмный диск | `root` / `pxe` (или `rootpw=`), `pxe` / `pxe` (wheel, sudo) | 4+ ГБ ОЗУ, сеть до зеркал Arch |
+| Автоустановка Linux Mint 27 (СТЕРЕТЬ ДИСК, 6+ ГБ ОЗУ!) | casper + патченый initrd + live-installer | самый большой неразъёмный диск | `root` / `pxe` (или `mintpass=`), `pxe` / `pxe` (или `mintuser=`) | 6+ ГБ ОЗУ (ISO скачивается в RAM) |
+| Автоустановка FreeBSD 15.2 (СТЕРЕТЬ ДИСК!) | `bsdinstall` + `/etc/installerconfig` | первый подходящий диск (`PARTITIONS=DEFAULT`) | `root` / `pxe`, `pxe` / `pxe` (wheel) | не требуется |
+
+**Debian 13 (trixie).** Ядро `debian-linux` и initrd `debian-initrd.gz` загружаются по
+TFTP, установщик получает preseed `debian-preseed.cfg` по HTTP:
+`auto=true priority=critical url={http}/files/debian-preseed.cfg ip=dhcp ---`.
+Ставит стандартную систему + `ssh-server`, `sudo`, `curl`, `ca-certificates`, UTC,
+раскладку us, hostname `debian-auto`. Целевой диск в preseed жёстко задан как `/dev/sda`
+(`partman-auto/disk`) — для другого диска поправьте `autoinstall/debian-preseed.cfg` и
+скопируйте его в `data/tftp/debian-preseed.cfg`.
+
+**Ubuntu Server 26.04.1 LTS.** Загружаются `ubuntu-vmlinuz` и `ubuntu-initrd`, полный ISO
+`ubuntu-26.04.1-live-server-amd64.iso` передаётся параметром `iso-url=`, cloud-init берёт
+`user-data` и `meta-data` с `{http}/files/` (`ds=nocloud-net;s={http}/files/`).
+Авторазметка `direct` выбирает самый большой диск, создаётся пользователь `pxe` с
+паролем `pxe` и `NOPASSWD` sudo, включён SSH, после установки — перезагрузка. ISO
+целиком загружается в RAM, поэтому нужно не менее ~6 ГБ ОЗУ.
+
+**Arch Linux (rolling).** Загружаются `arch-vmlinuz-linux`, `arch-initramfs-linux.img` и
+`arch-airootfs.sfs`; archiso получает корень по HTTP и запускает `arch-install.sh` из
+`/files/`. Скрипт ставит GPT (BIOS boot 1 МиБ + ESP 1 ГиБ + ext4 `/`), `pacstrap` с
+`base`, `linux`, `linux-firmware`, `intel-ucode`, `amd-ucode`, `grub`, `efibootmgr`,
+`dosfstools`, `NetworkManager`, `openssh`, `sudo`, настраивает GRUB (UEFI или BIOS),
+локаль `en_US.UTF-8`, UTC, hostname `arch-auto`, включает `NetworkManager` и `sshd`.
+Лог — `/tmp/arch-autoinstall.log`. Параметры cmdline: `targetdisk=/dev/nvme0n1`,
+`rootpw=...`, `hostname=...`. Из-за особенностей HTTP-сервера (только имена файлов
+верхнего уровня) `archiso_http_srv` использует обходной путь с query:
+`archiso_http_srv={http}/files/arch-airootfs.sfs?x=` и `archiso_http_spc=75%`.
+
+**Linux Mint 27 (Cinnamon).** Обычный casper-initrd Mint не запускает установку без
+графического инсталлятора, поэтому `mint-initrd.lz` собран скриптом
+`scripts/build-mint-initrd.py`: в основной cpio-архив добавлены casper-хук
+`casper-bottom/61pxe_mint_autoinstall` (в конец `ORDER`) и headless-драйвер
+`/opt/pxe-mint-autoinstall/mint-installer.py`. При наличии `mint-autoinstall` в cmdline
+хук создаёт systemd-сервис, отключает display-manager и запускает установку через
+настоящий `/usr/lib/live-installer/installer.py` с заменённым модулем `partitioning`
+(разметка GPT: FAT32 ESP, ext4 `/`, в BIOS дополнительно 1 МиБ `bios_grub`). Ядро
+`mint-vmlinuz` и полный ISO `linuxmint-27-cinnamon-64bit.iso` также загружаются по
+HTTP (`iso-url=`, нужно ~6 ГБ ОЗУ). Лог — `/var/log/pxe-mint-autoinstall.log`.
+Параметры cmdline: `mintdisk=/dev/sda` (по умолчанию самый большой неразъёмный диск),
+`mintuser=pxe`, `mintpass=pxe` (пароль пользователя и root), `minthost=linuxmint-auto`,
+`mintlang=en_US`, `minttz=Etc/UTC`, `mintswap=0` (отключить swap-файл),
+`mintpower=reboot` или `mintpower=poweroff`.
+
+Пересобрать `mint-initrd.lz` после изменения `autoinstall/mint-installer.py` или
+`autoinstall/mint-hook.sh` (нужен `zstd` в PATH):
+
+```bash
+python3 scripts/build-mint-initrd.py     /path/to/original/linuxmint-initrd.lz data/tftp/mint-initrd.lz
+```
+
+**FreeBSD 15.2.** Готовый ISO `freebsd-15.2-autoinstall.iso` — это пересобранный
+`bootonly`: в него добавлены `/etc/installerconfig` и `/usr/freebsd-dist/` с
+`MANIFEST`, `kernel.txz` и `base.txz`, поэтому `bsdinstall` не обращается к сети за
+дистрибутивами и не запускает интерактивный выбор зеркала. `PARTITIONS=DEFAULT`
+стирает первый подходящий диск, создаются `root` / `pxe` и `pxe` / `pxe` (входит в
+`wheel`), hostname `pxe-freebsd`, DHCP, `sshd` с разрешённым входом по паролю.
+ISO содержит El Torito-записи BIOS и UEFI.
+
+> **Про `;` в cmdline.** iPXE и PXELINUX передают аргументы ядру как есть (iPXE режет
+> команду только по пробелам, а `;` считает разделителем команд только отдельным
+> токеном), поэтому в меню Ubuntu хранится обычный `ds=nocloud-net;s=...`. GRUB 2
+> трактует неэкранированный `;` как разделитель команд, поэтому `bootmenu.generate_grub2`
+> экранирует его как `\;` при генерации `grub/grub.cfg` и `grub/grub-uefi.cfg`.
 
 ### TempOS — попробовать систему, не трогая диск
 
@@ -691,6 +771,7 @@ pxe-studio/
 │   ├── __main__.py         # запуск сервера с веб-интерфейсом
 │   ├── cli.py              # терминальный CLI (init/serve/entries/files/firmware/menu)
 │   └── web/                # index.html, app.js, style.css, favicon.svg
+├── autoinstall/            # preseed/cloud-init/installerconfig и headless-драйвер Mint
 ├── initrd-assets/          # исходники TempOS для initrd (хуки, UI, шрифт)
 ├── .tmpos/                 # распакованный initrd Gentoo для пересборки
 ├── vendor/                 # комплектные загрузчики (iPXE, SYSLINUX, GRUB 2)
@@ -708,6 +789,7 @@ pxe-studio/
 ├── scripts/
 │   ├── build-rtos.sh       # сборка FreeRTOS + FreeRTOS+TCP + PXE-сервисов в ELF
 │   ├── build-cli.sh        # сборка автономного dist/pxe-studio-cli (Go + встроенный Python)
+│   ├── build-mint-initrd.py # патч casper-initrd Mint: хук и headless-автоустановка
 │   └── cli/main.go         # статический launcher, распаковывающий встроенный payload
 └── data/                   # данные сервера (создаётся автоматически)
     ├── config.json
@@ -795,7 +877,7 @@ cd pxe-studio
 python3 -m unittest discover -s tests -v
 ```
 
-Покрыты: генераторы меню и транслитерация, DHCPCore (proxyDHCP 67/4011, полный DHCP:
+Покрыты: генераторы меню и транслитерация (включая экранирование `;` для GRUB 2), DHCPCore (proxyDHCP 67/4011, полный DHCP:
 offer/ack/nak/release/decline/inform/relay, UEFI/IPXE, переключатель платформ,
 истечение аренды), TFTP (скачивание, blksize/tsize, fallback `pxelinux.cfg/*`, защита от
 traversal), песочница (PPM→PNG чистым Python, валидация изображений, раскладка

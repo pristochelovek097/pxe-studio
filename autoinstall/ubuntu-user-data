@@ -1,0 +1,42 @@
+#cloud-config
+# Ubuntu 26.04.1 LTS Server autoinstall (отдаётся как /files/user-data).
+# Kernel cmdline: autoinstall ds=nocloud-net\;s=http://SERVER:8081/files/
+# ВНИМАНИЕ: стирает самый большой диск. Учётная запись: pxe / pxe.
+autoinstall:
+  version: 1
+  identity:
+    hostname: ubuntu-auto
+    username: pxe
+    password: "$6$GSENdr5F7NmW3vZR$0DRkxTrI2wwWg6emcwOvn0edeWXO1OYu9GEKDrdG3bdD8MNLETfA0KW80L4d97FhtlxRKnD1aetH3l.a697bi0"
+  locale: en_US.UTF-8
+  keyboard:
+    layout: us
+  timezone: Etc/UTC
+  ssh:
+    install-server: true
+    allow-pw: true
+  network:
+    version: 2
+    ethernets:
+      all-en:
+        match:
+          name: "en*"
+        dhcp4: true
+      all-eth:
+        match:
+          name: "eth*"
+        dhcp4: true
+  storage:
+    layout:
+      name: direct
+      match:
+        size: largest
+  updates: security
+  packages:
+    - openssh-server
+    - curl
+    - sudo
+  late-commands:
+    - echo 'pxe ALL=(ALL) NOPASSWD:ALL' > /target/etc/sudoers.d/90-pxe
+    - chmod 0440 /target/etc/sudoers.d/90-pxe
+  shutdown: reboot

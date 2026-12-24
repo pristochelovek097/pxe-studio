@@ -1,0 +1,25 @@
+# FreeBSD 15.2 scripted unattended install (/etc/installerconfig внутри ISO).
+# ВНИМАНИЕ: PARTITIONS=DEFAULT стирает первый подходящий диск (в QEMU /dev/ada0 или /dev/vtbd0).
+# Учётные записи: root / pxe, пользователь pxe / pxe (входит в wheel).
+PARTITIONS=DEFAULT
+DISTRIBUTIONS="kernel.txz base.txz"
+export PARTITIONS DISTRIBUTIONS
+
+#!/bin/sh
+set -e
+echo 'pxe' | pw usermod root -h 0
+if ! pw usershow pxe >/dev/null 2>&1; then
+    pw useradd pxe -m -s /bin/sh -G wheel
+fi
+echo 'pxe' | pw usermod pxe -h 0
+
+sysrc hostname="pxe-freebsd"
+sysrc ifconfig_DEFAULT="DHCP"
+sysrc sshd_enable="YES"
+sysrc moused_enable="NO"
+sysrc dumpdev="NO"
+
+# Разрешить парольный SSH для обычного пользователя
+sed -i '' 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+sed -i '' 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
+service sshd keygen >/dev/null 2>&1 || true

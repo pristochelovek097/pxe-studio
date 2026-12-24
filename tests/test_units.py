@@ -171,6 +171,27 @@ class TestBootmenu(unittest.TestCase):
         self.assertIn('menuentry "ISO obraz" {\n    linux (pxe)/memdisk iso\n    initrd (pxe)/systemrescue.iso\n}', text)
         self.assertTrue(all(ord(c) < 128 for c in text))
 
+    def test_cmdline_semicolon_escaping(self):
+        cfg = self.cfg(entries=[
+            {"id": "local", "title": "Локальный диск", "type": "local", "enabled": True},
+            {"id": "u", "title": "Ubuntu autoinstall", "type": "linux", "kernel": "vmlinuz",
+             "initrd": "initrd", "enabled": True,
+             "cmdline": "autoinstall ds=nocloud-net;s=http://10.0.0.5:8081/files/ ip=dhcp ---"},
+        ])
+        ipxe = bootmenu.generate_ipxe(cfg, "10.0.0.5", 8081)
+        px = bootmenu.generate_pxelinux(cfg)
+        grub = bootmenu.generate_grub2(cfg)
+        raw = "ds=nocloud-net;s=http://10.0.0.5:8081/files/"
+        escaped = "ds=nocloud-net\\;s=http://10.0.0.5:8081/files/"
+        # iPXE splits only on whitespace (a bare ";" token terminates);
+        # PXELINUX passes APPEND verbatim.  GRUB would split at ";".
+        self.assertIn(raw, ipxe)
+        self.assertNotIn(escaped, ipxe)
+        self.assertIn(raw, px)
+        self.assertNotIn(escaped, px)
+        self.assertIn(escaped, grub)
+        self.assertNotIn(" " + raw + " ", grub)
+
     def test_config_files(self):
         files = bootmenu.config_files(self.cfg(), "10.0.0.1", 8080)
         self.assertEqual(set(files), {"boot.ipxe", "pxelinux.cfg/default", "grub/grub.cfg", "grub/grub-uefi.cfg"})
