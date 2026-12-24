@@ -15,9 +15,18 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "portable.h"
+#include "FreeRTOS_IP.h"
+#include "FreeRTOS_Sockets.h"
+#include "FreeRTOS_DHCP.h"
+
+#include "netdiag.h"
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdarg.h>
+
+extern BaseType_t xE1000Probe(uint8_t mac[6]);
+extern void vE1000GetStats(uint32_t *rx, uint32_t *tx, uint32_t *dropped, uint32_t *link);
 
 #define VGA_COLS 80
 #define VGA_ROWS 25
@@ -27,6 +36,22 @@ static volatile uint16_t *const VGA = (volatile uint16_t *) 0xB8000;
 static volatile uint32_t g_frames;
 static volatile uint32_t g_heartbeats;
 static volatile int g_console;
+
+/* Network state shared between the IP task, the network task and the shell. */
+static uint8_t g_mac[6] = { 0x02, 0x50, 0x58, 0x52, 0x54, 0x58 };
+static volatile int g_net_present;
+static volatile int g_net_up;
+static volatile uint32_t g_ip;
+static volatile uint32_t g_mask;
+static volatile uint32_t g_gw;
+static volatile uint32_t g_dns;
+static volatile uint32_t g_ping_replies;
+static volatile uint32_t g_ping_reply_ms;
+static volatile TickType_t g_ping_started;
+static volatile int g_diag_busy;
+static netdiag_result_t g_tftp_res;
+static netdiag_result_t g_http_res;
+static volatile int g_diag_done;
 
 /* ------------------------------------------------------------------ */
 /* freestanding helpers                                                */
@@ -96,6 +121,121 @@ int memcmp(const void *a, const void *b, size_t n)
         y++;
     }
     return 0;
+}
+
+int snprintf(char *buf, size_t cap, const char *fmt, ...)
+{
+    va_list ap;
+    size_t pos = 0;
+    va_start(ap, fmt);
+    while (*fmt && pos + 1 < cap)
+    {
+        if (*fmt != '%')
+        {
+            buf[pos++] = *fmt++;
+            continue;
+        }
+        fmt++;
+        if (*fmt == 'u' || *fmt == 'd' || *fmt == 'x')
+        {
+            char tmp[16];
+            int n = 0;
+            unsigned int v;
+            if (*fmt == 'd')
+            {
+                int sv = va_arg(ap, int);
+                if (sv < 0)
+                {
+                    if (pos + 1 < cap) buf[pos++] = '-';
+                    v = (unsigned int) (-sv);
+                }
+                else
+                {
+                    v = (unsigned int) sv;
+                }
+            }
+            else
+            {
+                v = va_arg(ap, unsigned int);
+            }
+            if (v == 0)
+            {
+                tmp[n++] = '0';
+            }
+            while (v > 0 && n < 16)
+            {
+                unsigned int d = v % ((*fmt == 'x') ? 16U : 10U);
+                tmp[n++] = (char) (d < 10 ? ('0' + d) : ('a' + d - 10));
+                v /= ((*fmt == 'x') ? 16U : 10U);
+            }
+            while (n > 0 && pos + 1 < cap)
+            {
+                buf[pos++] = tmp[--n];
+            }
+        }
+        else if (*fmt == 's')
+        {
+            const char *s = va_arg(ap, const char *);
+            if (!s) s = "(null)";
+            while (*s && pos + 1 < cap)
+            {
+                buf[pos++] = *s++;
+            }
+        }
+        else if (*fmt == 'c')
+        {
+            char c = (char) va_arg(ap, int);
+            if (pos + 1 < cap) buf[pos++] = c;
+        }
+        else if (*fmt == '%')
+        {
+            if (pos + 1 < cap) buf[pos++] = '%';
+        }
+        if (*fmt) fmt++;
+    }
+    buf[pos < cap ? pos : (cap ? cap - 1 : 0)] = '\0';
+    va_end(ap);
+    return (int) pos;
+}
+
+/* 64-bit division helpers (the host has no 32-bit libgcc multilib). */
+uint64_t __udivdi3(uint64_t num, uint64_t den)
+{
+    uint64_t q = 0, r = 0;
+    int i;
+    if (den == 0)
+    {
+        return 0;
+    }
+    for (i = 63; i >= 0; i--)
+    {
+        r = (r << 1) | ((num >> i) & 1ULL);
+        if (r >= den)
+        {
+            r -= den;
+            q |= (1ULL << i);
+        }
+    }
+    return q;
+}
+
+uint64_t __umoddi3(uint64_t num, uint64_t den)
+{
+    uint64_t r = 0;
+    int i;
+    if (den == 0)
+    {
+        return 0;
+    }
+    for (i = 63; i >= 0; i--)
+    {
+        r = (r << 1) | ((num >> i) & 1ULL);
+        if (r >= den)
+        {
+            r -= den;
+        }
+    }
+    return r;
 }
 
 void *memmove(void *dst, const void *src, size_t n)
@@ -231,21 +371,139 @@ static void append_str(char *dst, size_t cap, size_t *pos, const char *s)
 /* status screen                                                       */
 /* ------------------------------------------------------------------ */
 
+static void vga_fill_row(int row, uint8_t attr)
+{
+    int col;
+    for (col = 0; col < VGA_COLS; col++)
+    {
+        vga_put(row, col, ' ', attr);
+    }
+}
+
+static void append_mac(char *line, size_t cap, size_t *pos)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    int i;
+    for (i = 0; i < 6; i++)
+    {
+        if (i > 0)
+        {
+            append_str(line, cap, pos, ":");
+        }
+        line[(*pos)++] = hex[(g_mac[i] >> 4) & 0xF];
+        line[(*pos)++] = hex[g_mac[i] & 0xF];
+        line[*pos] = '\0';
+    }
+}
+
+static void draw_net_lines(void)
+{
+    char line[96];
+    char ipbuf[20];
+    size_t pos;
+    uint32_t rx = 0, tx = 0, drop = 0, link = 0;
+
+    if (g_console)
+    {
+        return;
+    }
+    vga_fill_row(14, VGA_ATTR(7, 1));
+    vga_fill_row(15, VGA_ATTR(7, 1));
+    if (!g_net_present)
+    {
+        vga_puts(14, 4, "NET  : no supported NIC found (Intel e1000 not present)", VGA_ATTR(12, 1));
+        vga_puts(15, 4, "NET  : console diagnostics (tasks/mem/heap/bench) still available", VGA_ATTR(7, 1));
+        return;
+    }
+    vE1000GetStats(&rx, &tx, &drop, &link);
+    pos = 0;
+    append_str(line, sizeof(line), &pos, "NET  : e1000 link ");
+    append_str(line, sizeof(line), &pos, link ? "UP" : "DOWN");
+    append_str(line, sizeof(line), &pos, "  MAC ");
+    append_mac(line, sizeof(line), &pos);
+    append_str(line, sizeof(line), &pos, "  IP ");
+    if (g_net_up)
+    {
+        FreeRTOS_inet_ntoa((uint32_t) g_ip, ipbuf);
+        append_str(line, sizeof(line), &pos, ipbuf);
+    }
+    else
+    {
+        append_str(line, sizeof(line), &pos, "waiting for DHCP");
+    }
+    line[pos] = '\0';
+    vga_puts(14, 4, line, VGA_ATTR(10, 1));
+
+    pos = 0;
+    append_str(line, sizeof(line), &pos, "NET  : gw ");
+    if (g_net_up)
+    {
+        FreeRTOS_inet_ntoa((uint32_t) g_gw, ipbuf);
+        append_str(line, sizeof(line), &pos, ipbuf);
+    }
+    else
+    {
+        append_str(line, sizeof(line), &pos, "-");
+    }
+    append_str(line, sizeof(line), &pos, "  RX ");
+    put_u32(line, sizeof(line), &pos, rx);
+    append_str(line, sizeof(line), &pos, "  TX ");
+    put_u32(line, sizeof(line), &pos, tx);
+    append_str(line, sizeof(line), &pos, "  drop ");
+    put_u32(line, sizeof(line), &pos, drop);
+    line[pos] = '\0';
+    vga_puts(15, 4, line, VGA_ATTR(7, 1));
+}
+
+static void draw_diag_lines(void)
+{
+    char line[96];
+    size_t pos;
+
+    if (g_console)
+    {
+        return;
+    }
+    vga_fill_row(17, VGA_ATTR(7, 1));
+    vga_fill_row(19, VGA_ATTR(7, 1));
+    if (!g_net_present)
+    {
+        return;
+    }
+    if (!g_diag_done)
+    {
+        vga_puts(17, 4, "DIAG : testing TFTP/HTTP after DHCP...", VGA_ATTR(7, 1));
+        return;
+    }
+    pos = 0;
+    append_str(line, sizeof(line), &pos, "DIAG : ");
+    append_str(line, sizeof(line), &pos, g_tftp_res.text);
+    line[pos] = '\0';
+    vga_puts(17, 4, line, g_tftp_res.ok ? VGA_ATTR(10, 1) : VGA_ATTR(12, 1));
+    pos = 0;
+    append_str(line, sizeof(line), &pos, "DIAG : ");
+    append_str(line, sizeof(line), &pos, g_http_res.text);
+    line[pos] = '\0';
+    vga_puts(19, 4, line, g_http_res.ok ? VGA_ATTR(10, 1) : VGA_ATTR(12, 1));
+}
+
 static void draw_status_screen(void)
 {
     vga_clear(VGA_ATTR(7, 1));
 
     vga_center(1, "P X E   S T U D I O   R T O S   ( x 8 6   F r e e R T O S )", VGA_ATTR(14, 1));
     vga_center(2, "Real FreeRTOS kernel booted over the network on a 32-bit x86 CPU", VGA_ATTR(11, 1));
-    vga_puts(4, 4, "Kernel   : FreeRTOS " tskKERNEL_VERSION_NUMBER " (preemptive, tick = 100 Hz)", VGA_ATTR(7, 1));
+    vga_puts(4, 4, "Kernel   : FreeRTOS " tskKERNEL_VERSION_NUMBER " + FreeRTOS+TCP (tick = 100 Hz)", VGA_ATTR(7, 1));
     vga_puts(5, 4, "Loader   : multiboot ELF via iPXE  (PXE Studio PXE menu)", VGA_ATTR(7, 1));
     vga_puts(6, 4, "Interrupts: PIC + PIT IRQ0, IDT, software yield int 0x81", VGA_ATTR(7, 1));
-    vga_puts(7, 4, "Tasks    : heartbeat (500 ms), animator (50 ms), clock (1 s)", VGA_ATTR(7, 1));
-    vga_puts(9, 4, "This is not a static demo: the FreeRTOS scheduler switches tasks", VGA_ATTR(10, 1));
-    vga_puts(10, 4, "on every timer tick and uses the FreeRTOS heap for task stacks.", VGA_ATTR(10, 1));
+    vga_puts(7, 4, "Tasks    : heartbeat, animator, clock, e1000 RX, IP/TCP stack", VGA_ATTR(7, 1));
+    vga_puts(9, 4, "FreeRTOS x86 is a live DHCP/TFTP/HTTP network node: the NIC", VGA_ATTR(10, 1));
+    vga_puts(10, 4, "gets a lease from the PXE server and tests TFTP/HTTP in-kernel.", VGA_ATTR(10, 1));
     vga_puts(12, 4, "STATUS: RUNNING", VGA_ATTR(10, 1));
-    vga_puts(20, 4, "Press [C] to open the FreeRTOS console (tasks / mem / heap / bench)", VGA_ATTR(14, 1));
+    vga_puts(20, 4, "Press [C] console: tasks/mem/heap/bench/net/diag/ping", VGA_ATTR(14, 1));
     vga_puts(21, 4, "Console input: PS/2 keyboard or COM1 serial (Esc / exit returns)", VGA_ATTR(7, 1));
+    draw_net_lines();
+    draw_diag_lines();
 }
 
 /* ------------------------------------------------------------------ */
@@ -690,6 +948,237 @@ static void cmd_ver(void)
     con_puts("Build           : " __DATE__ " " __TIME__ "\n");
 }
 
+static void print_result(const netdiag_result_t *r)
+{
+    con_puts("  ");
+    con_puts(r->text);
+    con_puts("\n");
+    if (r->ok && r->sample[0])
+    {
+        con_puts("  first bytes: ");
+        con_puts(r->sample);
+        con_puts("\n");
+    }
+}
+
+static void run_diagnostics(int verbose)
+{
+    uint32_t gw;
+    netdiag_result_t r;
+    int arm_server;
+
+    if (g_diag_busy)
+    {
+        if (verbose)
+        {
+            con_puts("diagnostics already running\n");
+        }
+        return;
+    }
+    if (!g_net_present)
+    {
+        if (verbose)
+        {
+            con_puts("no supported NIC found\n");
+        }
+        return;
+    }
+    if (!g_net_up)
+    {
+        if (verbose)
+        {
+            con_puts("network is not up yet (waiting for DHCP)\n");
+        }
+        return;
+    }
+    g_diag_busy = 1;
+    gw = g_gw ? (uint32_t) g_gw : FreeRTOS_inet_addr("192.168.50.1");
+
+    if (verbose)
+    {
+        char gwbuf[20];
+        FreeRTOS_inet_ntoa(gw, gwbuf);
+        con_puts("Network diagnostics against ");
+        con_puts(gwbuf);
+        con_puts(" (TFTP/69 + HTTP):\n");
+    }
+
+    netdiag_tftp_fetch(gw, "pxe-rtos.ipxe", &r);
+    arm_server = r.ok;
+    if (!r.ok)
+    {
+        netdiag_tftp_fetch(gw, "boot.ipxe", &r);
+    }
+    g_tftp_res = r;
+    if (verbose)
+    {
+        print_result(&r);
+    }
+    serial_puts("[rtos-x86] ");
+    serial_puts(r.text);
+    serial_puts("\n");
+
+    if (arm_server)
+    {
+        netdiag_http_get(gw, 80, "/", &r);
+    }
+    else
+    {
+        netdiag_http_get(gw, 8081, "/", &r);
+        if (!r.ok)
+        {
+            netdiag_http_get(gw, 80, "/", &r);
+        }
+    }
+    g_http_res = r;
+    if (verbose)
+    {
+        print_result(&r);
+    }
+    serial_puts("[rtos-x86] ");
+    serial_puts(r.text);
+    serial_puts("\n");
+
+    g_diag_done = 1;
+    g_diag_busy = 0;
+    draw_diag_lines();
+}
+
+static void cmd_net(void)
+{
+    char ipbuf[20];
+    uint32_t rx = 0, tx = 0, drop = 0, link = 0;
+
+    if (!g_net_present)
+    {
+        con_puts("NIC: no supported Intel e1000 adapter found\n");
+        return;
+    }
+    vE1000GetStats(&rx, &tx, &drop, &link);
+    con_puts("NIC     : Intel e1000 (MMIO polling driver)\n");
+    con_puts("MAC     : ");
+    {
+        static const char hex[] = "0123456789ABCDEF";
+        int i;
+        for (i = 0; i < 6; i++)
+        {
+            if (i) con_putc(':');
+            con_putc(hex[(g_mac[i] >> 4) & 0xF]);
+            con_putc(hex[g_mac[i] & 0xF]);
+        }
+        con_puts("\n");
+    }
+    con_puts("Link    : ");
+    con_puts(link ? "UP\n" : "DOWN\n");
+    con_puts("IPv4    : ");
+    if (g_net_up)
+    {
+        FreeRTOS_inet_ntoa((uint32_t) g_ip, ipbuf);
+        con_puts(ipbuf);
+        con_puts("  mask ");
+        FreeRTOS_inet_ntoa((uint32_t) g_mask, ipbuf);
+        con_puts(ipbuf);
+        con_puts("\nGateway : ");
+        FreeRTOS_inet_ntoa((uint32_t) g_gw, ipbuf);
+        con_puts(ipbuf);
+        con_puts("\nDNS     : ");
+        FreeRTOS_inet_ntoa((uint32_t) g_dns, ipbuf);
+        con_puts(ipbuf);
+        con_puts("\nMode    : DHCP/static (FreeRTOS+TCP)\n");
+    }
+    else
+    {
+        con_puts("waiting for DHCP lease\n");
+    }
+    con_puts("Frames  : RX ");
+    con_put_u32(rx);
+    con_puts("  TX ");
+    con_put_u32(tx);
+    con_puts("  RX dropped ");
+    con_put_u32(drop);
+    con_puts("\n");
+    if (g_diag_done)
+    {
+        con_puts("Last TFTP: ");
+        con_puts(g_tftp_res.text);
+        con_puts("\nLast HTTP: ");
+        con_puts(g_http_res.text);
+        con_puts("\n");
+    }
+    else
+    {
+        con_puts("Diagnostics: not run yet (use 'diag')\n");
+    }
+}
+
+static void cmd_ping(const char *arg)
+{
+    uint32_t ip;
+    int seq;
+
+    while (*arg == ' ')
+    {
+        arg++;
+    }
+    if (*arg == '\0')
+    {
+        con_puts("usage: ping <a.b.c.d>\n");
+        return;
+    }
+    ip = FreeRTOS_inet_addr(arg);
+    if (ip == 0U)
+    {
+        con_puts("ping: invalid IPv4 address\n");
+        return;
+    }
+    if (!g_net_up)
+    {
+        con_puts("ping: network is not up yet\n");
+        return;
+    }
+    con_puts("PING ");
+    con_puts(arg);
+    con_puts(" 32 data bytes\n");
+    for (seq = 1; seq <= 4; seq++)
+    {
+        int waited = 0;
+        BaseType_t ping_id;
+        g_ping_replies = 0;
+        g_ping_started = xTaskGetTickCount();
+        ping_id = FreeRTOS_SendPingRequest(ip, 32, pdMS_TO_TICKS(500));
+        if (ping_id == pdFAIL)
+        {
+            con_puts("  send request failed\n");
+            continue;
+        }
+        (void) ping_id;
+        while (waited < 80 && g_ping_replies == 0)
+        {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            waited++;
+        }
+        con_puts("  seq=");
+        con_put_u32((uint32_t) seq);
+        if (g_ping_replies > 0)
+        {
+            con_puts("  reply from ");
+            con_puts(arg);
+            con_puts("  time=");
+            con_put_u32(g_ping_reply_ms);
+            con_puts(" ms\n");
+        }
+        else
+        {
+            con_puts("  timeout\n");
+        }
+    }
+}
+
+static void cmd_diag(void)
+{
+    run_diagnostics(1);
+}
+
 static void cmd_help(void)
 {
     con_puts("Available commands:\n");
@@ -699,6 +1188,9 @@ static void cmd_help(void)
     con_puts("  heap            allocate/verify/free heap blocks, leak check\n");
     con_puts("  bench           32 KiB x32 fill + CRC32 micro-benchmark\n");
     con_puts("  load on|off     create/delete a busy task at priority 1\n");
+    con_puts("  net             e1000 link, MAC, DHCP address, RX/TX counters\n");
+    con_puts("  diag            fetch pxe-rtos.ipxe/boot.ipxe via TFTP and HTTP GET\n");
+    con_puts("  ping <a.b.c.d>  send 4 ICMP echo requests via FreeRTOS+TCP\n");
     con_puts("  uptime          ticks, seconds, heartbeat/frame counters\n");
     con_puts("  ver             kernel/port/build information\n");
     con_puts("  clear           clear the console\n");
@@ -770,6 +1262,18 @@ static void run_command(char *line)
     else if (strcmp(cmd, "load") == 0)
     {
         cmd_load(arg);
+    }
+    else if (strcmp(cmd, "net") == 0 || strcmp(cmd, "ifconfig") == 0)
+    {
+        cmd_net();
+    }
+    else if (strcmp(cmd, "diag") == 0 || strcmp(cmd, "fetch") == 0)
+    {
+        cmd_diag();
+    }
+    else if (strcmp(cmd, "ping") == 0)
+    {
+        cmd_ping(arg);
     }
     else if (strcmp(cmd, "uptime") == 0)
     {
@@ -1087,6 +1591,103 @@ static void task_clock(void *arg)
 }
 
 /* ------------------------------------------------------------------ */
+/* FreeRTOS+TCP hooks and network task                                 */
+/* ------------------------------------------------------------------ */
+
+void vApplicationIPNetworkEventHook(eIPCallbackEvent_t eNetworkEvent)
+{
+    if (eNetworkEvent == eNetworkUp)
+    {
+        uint32_t ip = 0, mask = 0, gw = 0, dns = 0;
+        char ipb[20], gwb[20];
+        FreeRTOS_GetAddressConfiguration(&ip, &mask, &gw, &dns);
+        g_ip = ip;
+        g_mask = mask;
+        g_gw = gw;
+        g_dns = dns;
+        g_net_up = 1;
+        FreeRTOS_inet_ntoa(ip, ipb);
+        FreeRTOS_inet_ntoa(gw, gwb);
+        serial_puts("[rtos-x86] [net] link up: ip ");
+        serial_puts(ipb);
+        serial_puts(" gw ");
+        serial_puts(gwb);
+        serial_puts("\n");
+    }
+    else
+    {
+        g_net_up = 0;
+        serial_puts("[rtos-x86] [net] link down\n");
+    }
+}
+
+void vApplicationPingReplyHook(ePingReplyStatus_t eStatus, uint16_t usIdentifier)
+{
+    (void) usIdentifier;
+    if (eStatus == eSuccess)
+    {
+        g_ping_replies++;
+        g_ping_reply_ms = (uint32_t) ((xTaskGetTickCount() - g_ping_started) * portTICK_PERIOD_MS);
+    }
+}
+
+static void task_net(void *arg)
+{
+    (void) arg;
+    while (!g_net_up)
+    {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    vTaskDelay(pdMS_TO_TICKS(300));
+    run_diagnostics(0);
+    for (;;)
+    {
+        draw_net_lines();
+        draw_diag_lines();
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+
+BaseType_t xApplicationGetRandomNumber(uint32_t *pulNumber)
+{
+    static uint32_t state = 0x13579BDFU;
+    uint32_t x;
+    if (pulNumber == NULL)
+    {
+        return pdFALSE;
+    }
+    state ^= (uint32_t) xTaskGetTickCount() * 2654435761U;
+    x = state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    state = x;
+    *pulNumber = x ^ 0xA5A5A5A5U;
+    return pdTRUE;
+}
+
+uint32_t ulApplicationGetNextSequenceNumber(uint32_t ulSourceAddress,
+                                            uint16_t usSourcePort,
+                                            uint32_t ulDestinationAddress,
+                                            uint16_t usDestinationPort)
+{
+    uint32_t r = 0;
+    (void) xApplicationGetRandomNumber(&r);
+    r ^= ulSourceAddress * 131U;
+    r ^= ulDestinationAddress * 17U;
+    r ^= ((uint32_t) usSourcePort << 8) | usDestinationPort;
+    return r ? r : 1U;
+}
+
+eDHCPCallbackAnswer_t xApplicationDHCPHook(eDHCPCallbackPhase_t eDHCPPhase,
+                                           uint32_t ulIPAddress)
+{
+    (void) eDHCPPhase;
+    (void) ulIPAddress;
+    return eDHCPContinue;
+}
+
+/* ------------------------------------------------------------------ */
 /* entry / assertions                                                  */
 /* ------------------------------------------------------------------ */
 
@@ -1124,20 +1725,49 @@ void vApplicationIdleHook(void)
 
 void kernel_main(uint32_t magic, uint32_t multiboot_addr)
 {
+    static const uint8_t fallback_ip[4] = { 192, 168, 50, 150 };
+    static const uint8_t fallback_mask[4] = { 255, 255, 255, 0 };
+    static const uint8_t fallback_gw[4] = { 192, 168, 50, 1 };
+    static const uint8_t fallback_dns[4] = { 192, 168, 50, 1 };
     (void) multiboot_addr;
+
     serial_init();
+    g_net_present = (xE1000Probe(g_mac) == pdPASS) ? 1 : 0;
     draw_status_screen();
 
     serial_puts("\n[rtos-x86] PXE Studio FreeRTOS x86 payload\n");
     serial_puts("[rtos-x86] multiboot magic ");
     serial_puts(magic == 0x2BADB002U ? "OK" : "BAD");
-    serial_puts(", FreeRTOS " tskKERNEL_VERSION_NUMBER "\n");
+    serial_puts(", FreeRTOS " tskKERNEL_VERSION_NUMBER " + FreeRTOS+TCP\n");
     serial_puts("[rtos-x86] press C for the FreeRTOS console, Esc to return\n");
+    if (g_net_present)
+    {
+        char line[80];
+        size_t pos = 0;
+        serial_puts("[rtos-x86] Intel e1000 found, MAC ");
+        append_mac(line, sizeof(line), &pos);
+        serial_puts(line);
+        serial_puts(", starting FreeRTOS+TCP (DHCP)\n");
+        if (FreeRTOS_IPInit(fallback_ip, fallback_mask, fallback_gw,
+                            fallback_dns, g_mac) != pdPASS)
+        {
+            serial_puts("[rtos-x86] FreeRTOS_IPInit failed\n");
+            g_net_present = 0;
+        }
+    }
+    else
+    {
+        serial_puts("[rtos-x86] no supported Intel e1000 NIC found; continuing offline\n");
+    }
 
     xTaskCreate(task_heartbeat, "heartbeat", 512, NULL, 2, NULL);
     xTaskCreate(task_ball, "ball", 512, NULL, 1, NULL);
     xTaskCreate(task_clock, "clock", 512, NULL, 1, NULL);
-    xTaskCreate(task_console, "console", 1024, NULL, 2, NULL);
+    xTaskCreate(task_console, "console", 2048, NULL, 2, NULL);
+    if (g_net_present)
+    {
+        xTaskCreate(task_net, "net", 2048, NULL, 1, NULL);
+    }
 
     vTaskStartScheduler();
 

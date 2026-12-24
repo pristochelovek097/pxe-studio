@@ -627,9 +627,17 @@ FreeRTOS-Plus-TCP в `rtos/.deps` (если сети нет — берутся �
   `rtos-x86.elf` — настоящее ядро FreeRTOS, собранное под 32-битный x86
   (собственный порт: GDT/IDT, PIC, PIT 100 Гц, вытесняющие задачи, heap_4),
   UEFI-клиент — `rtos-demo.efi` (`chain`). В GRUB 2 используется `multiboot` /
-  `chainloader`; в PXELINUX пункт пропускается (нет `mboot.c32`). Исходники
-  x86-порта — `rtos/x86/` (`boot.S`, `port.c`, `port_asm.S`, `portmacro.h`,
-  `FreeRTOSConfig.h`, `main.c`, `link.ld`).
+  `chainloader`; в PXELINUX пункт пропускается (нет `mboot.c32`).
+* **Сеть в FreeRTOS x86:** в образ встроены **FreeRTOS+TCP** и опросный драйвер
+  Intel 82540EM (**e1000**, MMIO + PCI, RX/TX-кольца). После загрузки ядро
+  получает адрес по **DHCP**, поднимает ICMP (отвечает на ping и умеет `ping`),
+  а затем автоматически проверяет сервер: скачивает `pxe-rtos.ipxe` (или
+  `boot.ipxe`) по **TFTP/69** и делает **HTTP GET /** (порт 80 для RTOS-сервера
+  или 8081 для основного PXE Studio). Результаты видны на экране статуса
+  (строки `NET` и `DIAG`), дублируются в COM1 и доступны в консоли. Если e1000
+  нет, ядро продолжает работать офлайн. Исходники x86-порта — `rtos/x86/`
+  (`boot.S`, `port.c`, `port_asm.S`, `portmacro.h`, `e1000.c`, `netdiag.c`,
+  `FreeRTOSConfig.h`, `FreeRTOSIPConfig.h`, `main.c`, `link.ld`).
 * **Консоль FreeRTOS (клавиша C):** на экране статуса нажмите **C** (клавиатура
   PS/2 или COM1) — откроется стандартный экран-баннер FreeRTOS и интерактивная
   оболочка `freertos> ` с реальными возможностями ядра: `help`, `tasks` (список
@@ -637,8 +645,11 @@ FreeRTOS-Plus-TCP в `rtos/.deps` (если сети нет — берутся �
   high-water mark), `mem` (heap_4: всего/свободно/минимум, задачи, тики),
   `heap` (самотест: выделить 24 блока, проверить/освободить, проверить утечки),
   `bench` (1 МиБ fill + CRC32 с замером тиков), `load on|off` (создать/удалить
-  фоновую задачу-нагрузку и увидеть её в `tasks`), `uptime`, `ver`, `clear`,
-  `exit`; Esc возвращает на экран статуса. Ввод дублируется в COM1.
+  фоновую задачу-нагрузку и увидеть её в `tasks`), `net` (e1000: link, MAC,
+  DHCP-адрес, маска, шлюз, DNS, счётчики RX/TX/drop, последние TFTP/HTTP),
+  `diag` (повторить TFTP+HTTP-проверку), `ping <a.b.c.d>` (4 ICMP echo через
+  FreeRTOS+TCP), `uptime`, `ver`, `clear`, `exit`; Esc возвращает на экран
+  статуса. Ввод дублируется в COM1.
 * **API:** `GET /api/rtos` (полный статус + консоль), `POST /api/rtos/start|stop`,
   `POST /api/rtos/build`, `GET /api/rtos/build`, `POST /api/rtos/client/start`
   (`{"platform": "bios"|"uefi"}`), `POST /api/rtos/client/stop|reset`,
@@ -792,7 +803,7 @@ pxe-studio/
 │   ├── config/             # FreeRTOSConfig.h, FreeRTOSIPConfig.h
 │   ├── board/              # startup.c, syscalls.c, mps2_m3.ld, CMSIS
 │   ├── demo/               # демо-ядро: boot.S/demo.c (multiboot) и demo_efi.c (UEFI)
-│   ├── x86/                # FreeRTOS x86 (i386): boot.S, port.c/port_asm.S, main.c
+│   ├── x86/                # FreeRTOS x86 (i386): boot.S, port.c/port_asm.S, e1000.c, netdiag.c, main.c
 │   ├── assets/             # pxe-rtos.ipxe (iPXE-скрипт)
 │   └── Makefile            # обёртка над scripts/build-rtos.sh
 ├── scripts/

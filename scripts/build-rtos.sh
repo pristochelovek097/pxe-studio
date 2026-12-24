@@ -98,17 +98,25 @@ GI="$("$HOST_GCC" -m32 -print-file-name=include)"
 X86CFLAGS=(
     -m32 -march=i686 -ffreestanding -fno-pic -fno-pie -fno-stack-protector
     -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -msoft-float
-    -O2 -Wall -Wextra -Wno-unused-parameter -nostdinc -isystem "$GI"
+    -O2 -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable -Wno-unused-but-set-variable
+    -nostdinc -isystem "$GI"
     -I"$RTOS/x86/include" -I"$RTOS/x86" -I"$KERNEL/include" -I"$KERNEL/portable/GCC"
+    -I"$TCP/source/include" -I"$TCP/source/portable/Compiler/GCC"
 )
 "$HOST_GCC" "${X86CFLAGS[@]}" -c "$RTOS/x86/boot.S" -o "$X86BUILD/boot.o"
 "$HOST_GCC" "${X86CFLAGS[@]}" -c "$RTOS/x86/port_asm.S" -o "$X86BUILD/port_asm.o"
 "$HOST_GCC" "${X86CFLAGS[@]}" -c "$RTOS/x86/port.c" -o "$X86BUILD/port.o"
+"$HOST_GCC" "${X86CFLAGS[@]}" -c "$RTOS/x86/e1000.c" -o "$X86BUILD/e1000.o"
+"$HOST_GCC" "${X86CFLAGS[@]}" -c "$RTOS/x86/netdiag.c" -o "$X86BUILD/netdiag.o"
 "$HOST_GCC" "${X86CFLAGS[@]}" -c "$RTOS/x86/main.c" -o "$X86BUILD/main.o"
 for src in tasks.c list.c queue.c event_groups.c; do
     "$HOST_GCC" "${X86CFLAGS[@]}" -c "$KERNEL/$src" -o "$X86BUILD/$src.o"
 done
 "$HOST_GCC" "${X86CFLAGS[@]}" -c "$KERNEL/portable/MemMang/heap_4.c" -o "$X86BUILD/heap_4.o"
+for src in "$TCP"/source/*.c "$TCP/source/portable/BufferManagement/BufferAllocation_2.c"; do
+    base="$(basename "$src" .c)"
+    "$HOST_GCC" "${X86CFLAGS[@]}" -c "$src" -o "$X86BUILD/tcp_$base.o"
+done
 "$HOST_GCC" -m32 -nostdlib -no-pie -Wl,--build-id=none -Wl,-T,"$RTOS/x86/link.ld" \
     -o "$X86BUILD/rtos-x86.elf" "$X86BUILD"/*.o "$("$HOST_GCC" -m32 -print-libgcc-file-name)"
 

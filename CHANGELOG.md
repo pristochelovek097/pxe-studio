@@ -317,3 +317,34 @@
   установки; UEFI-загрузка также стартует установку. Финальный ISO проверен по HTTP
   (полный SHA-256 совпал) и TFTP. Полные QEMU-установки Mint/Ubuntu не запускались
   из-за нехватки ОЗУ на хосте (нужно 5–6 ГБ).
+
+## 19. Сетевой стек в FreeRTOS x86 (e1000 + FreeRTOS+TCP)
+- В bare-metal образ `rtos-x86.elf` добавлены **FreeRTOS+TCP** и опросный драйвер
+  Intel **e1000** (`rtos/x86/e1000.c`: PCI BAR0 MMIO, сброс/инициализация 82540EM,
+  RX/TX-кольца по 8 дескрипторов, MAC из RAL0/RAH0, счётчики RX/TX/drop/link).
+  Драйвер подключается к стеку штатными хуками `NetworkInterface_t`
+  (`pxFillInterfaceDescriptor`, `xNetworkInterfaceInitialise`,
+  `xNetworkInterfaceOutput`, `xNetworkInterfacePhyLinkStatus`); RX опрашивается
+  отдельной задачей FreeRTOS с задержкой 1 тик (10 мс).
+- Конфигурация стека — `rtos/x86/FreeRTOSIPConfig.h` (IPv4, DHCP-клиент с
+  fallback `192.168.50.150`, небольшие буферы/очереди, ICMP echo, TCP, без
+  IPv6/DNS/логов). Heap ядра увеличен до 1 МиБ под задачи и сетевые буферы;
+  добавлены минимальные `stdio.h`/`ctype.h`, `snprintf`, 64-битные
+  `__udivdi3`/`__umoddi3` и хуки `xApplicationGetRandomNumber`,
+  `ulApplicationGetNextSequenceNumber`, `xApplicationDHCPHook`.
+- После получения DHCP-аренды ядро автоматически проверяет PXE-сервер
+  (`netdiag.c`): TFTP RRQ `pxe-rtos.ipxe` с откатом на `boot.ipxe` (octet,
+  повторы, ACK блоков, подсчёт байт/блоков) и HTTP GET `/` (TCP-сокет
+  FreeRTOS+TCP; порт 80 для RTOS-сервера, иначе 8081 для основного PXE Studio).
+  Результаты показываются на экране статуса в строках `NET`/`DIAG` и пишутся в
+  COM1; ошибки TFTP/HTTP не роняют ядро.
+- В консоли `freertos>` добавлены команды `net` (link, MAC, IPv4/маска/шлюз/DNS,
+  RX/TX/drop, последние результаты TFTP/HTTP), `diag` (повторить проверку) и
+  `ping <a.b.c.d>` (4 ICMP echo-запроса через `FreeRTOS_SendPingRequest` и
+  `vApplicationPingReplyHook`). Остальные команды и экран статуса сохранены.
+- `scripts/build-rtos.sh` компилирует новые x86-исходники и все `.c` стека
+  FreeRTOS+TCP, не меняя сборку ARM-сервера `pxe-rtos.elf` и `rtos-demo.*`.
+  Проверено в QEMU/KVM с ARM RTOS-сервером: DHCP `192.168.50.100`, TFTP
+  `pxe-rtos.ipxe` 901 байт / 2 блока, HTTP `GET /` 200 OK, `ping 192.168.50.1`
+  (4/4 ответа), VGA-скриншот и консоль `net`/`ping`/`exit`; также проверен
+  DHCP/HTTP через QEMU user-net (10.0.2.15). Все 51 юнит-тест проходят.

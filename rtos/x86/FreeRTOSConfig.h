@@ -14,7 +14,7 @@ extern void vAssertCalledFileLine( const char *file, int line );
 #define configCPU_CLOCK_HZ                      ( ( unsigned long ) 100000000UL )
 #define configTICK_RATE_HZ                      ( ( TickType_t ) 100 )
 #define configMINIMAL_STACK_SIZE                ( ( unsigned short ) 1024 )
-#define configTOTAL_HEAP_SIZE                   ( ( size_t ) ( 262144 ) )
+#define configTOTAL_HEAP_SIZE                   ( ( size_t ) ( 1048576 ) )
 #define configMAX_TASK_NAME_LEN                 ( 16 )
 #define configUSE_TRACE_FACILITY                1
 #define configUSE_16_BIT_TICKS                  0
