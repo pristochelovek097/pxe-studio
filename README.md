@@ -271,7 +271,7 @@ ip=dhcp rd.neednet=1 rd.live.overlay.nouserconfirmprompt cdroot vga=791 autogent
 | Автоустановка Ubuntu Server 26.04 (СТЕРЕТЬ ДИСК, 6+ ГБ ОЗУ!) | live-server ISO + cloud-init autoinstall | самый большой диск | `pxe` / `pxe` (sudo без пароля); root заблокирован | 6+ ГБ ОЗУ (ISO скачивается в RAM) |
 | Автоустановка Arch Linux (СТЕРЕТЬ ДИСК, 4+ ГБ ОЗУ!) | archiso + `arch-install.sh` | самый большой неразъёмный диск | `root` / `pxe` (или `rootpw=`), `pxe` / `pxe` (wheel, sudo) | 4+ ГБ ОЗУ, сеть до зеркал Arch |
 | Автоустановка Linux Mint 27 (СТЕРЕТЬ ДИСК, 6+ ГБ ОЗУ!) | casper + патченый initrd + live-installer | самый большой неразъёмный диск | `root` / `pxe` (или `mintpass=`), `pxe` / `pxe` (или `mintuser=`) | 6+ ГБ ОЗУ (ISO скачивается в RAM) |
-| Автоустановка FreeBSD 15.2 (СТЕРЕТЬ ДИСК!) | `bsdinstall` + `/etc/installerconfig` | первый подходящий диск (`PARTITIONS=DEFAULT`) | `root` / `pxe`, `pxe` / `pxe` (wheel) | не требуется |
+| Автоустановка FreeBSD 15.2 (СТЕРЕТЬ ДИСК, ~1.5+ ГБ ОЗУ!) | `bsdinstall` + `/etc/installerconfig` | первый реальный диск (кроме `md0`) | `root` / `pxe`, `pxe` / `pxe` (wheel) | ~1.5 ГБ ОЗУ (root-образ в памяти), сеть не требуется |
 
 **Debian 13 (trixie).** Ядро `debian-linux` и initrd `debian-initrd.gz` загружаются по
 TFTP, установщик получает preseed `debian-preseed.cfg` по HTTP:
@@ -321,12 +321,21 @@ HTTP (`iso-url=`, нужно ~6 ГБ ОЗУ). Лог — `/var/log/pxe-mint-auto
 python3 scripts/build-mint-initrd.py     /path/to/original/linuxmint-initrd.lz data/tftp/mint-initrd.lz
 ```
 
-**FreeBSD 15.2.** Готовый ISO `freebsd-15.2-autoinstall.iso` — это пересобранный
-`bootonly`: в него добавлены `/etc/installerconfig` и `/usr/freebsd-dist/` с
-`MANIFEST`, `kernel.txz` и `base.txz`, поэтому `bsdinstall` не обращается к сети за
-дистрибутивами и не запускает интерактивный выбор зеркала. `PARTITIONS=DEFAULT`
-стирает первый подходящий диск, создаются `root` / `pxe` и `pxe` / `pxe` (входит в
-`wheel`), hostname `pxe-freebsd`, DHCP, `sshd` с разрешённым входом по паролю.
+**FreeBSD 15.2.** Готовый ISO `freebsd-15.2-autoinstall.iso` (~437 МБ) — компактный
+загрузочный ISO: снаружи только `/boot` с ядром, загрузчиком и сжатым корневым
+ISO-образом `root.img.gz`. Загрузчик (`loader.conf`) заранее загружает его в память
+как `md0` (`mdroot_load="YES"`, `mdroot_type="md_image"`,
+`mdroot_name="/boot/root.img"`, `vfs.root.mountfrom="cd9660:/dev/md0"`,
+`vfs.root.mountfrom.options="ro"`), поэтому после старта ядра система не зависит от
+виртуального CD BIOS/iPXE sanboot (иначе возможен `mountroot: waiting for device
+/dev/iso9660/15_2_RELEASE_AMD64_BO...`, error 19). Внутри `root.img` — полный корень
+live-среды с `/etc/installerconfig` и `/usr/freebsd-dist/` (`MANIFEST`, `kernel.txz`,
+`base.txz`, SHA-256 сверены с `MANIFEST`), поэтому `bsdinstall` работает офлайн без
+интерактивного выбора зеркала. `/etc/installerconfig` сам выбирает первый реальный
+диск из `sysctl kern.disks` (пропуская `md*`, `cd*`, `acd*`, `fd*`, `sg*`) и запускает
+`scriptedpart <диск>`: диск стирается, создаются `root` / `pxe` и `pxe` / `pxe` (входит
+в `wheel`), hostname `pxe-freebsd`, DHCP, `sshd` с разрешённым входом по паролю.
+Нужно ~1.5+ ГБ ОЗУ (несжатый `root.img` ~805 МБ находится в памяти как `md0`).
 ISO содержит El Torito-записи BIOS и UEFI.
 
 > **Про `;` в cmdline.** iPXE и PXELINUX передают аргументы ядру как есть (iPXE режет

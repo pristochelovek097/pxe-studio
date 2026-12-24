@@ -289,12 +289,20 @@
   `mint-vmlinuz` и полного ISO по `iso-url=` требует ~6+ ГБ ОЗУ. Параметры:
   `mintdisk=`, `mintuser=`, `mintpass=`, `minthost=`, `mintlang=`, `minttz=`,
   `mintswap=`, `mintpower=reboot|poweroff`; лог `/var/log/pxe-mint-autoinstall.log`.
-- **FreeBSD 15.2**: `freebsd-15.2-autoinstall.iso` пересобран из `bootonly` с
-  `/etc/installerconfig` и встроенными в `/usr/freebsd-dist/` файлами `MANIFEST`,
-  `kernel.txz`, `base.txz` (SHA-256 сверены с `MANIFEST`), поэтому установка идёт
-  офлайн без интерактивного `mirrorselect`. `PARTITIONS=DEFAULT` стирает первый
-  подходящий диск; создаются `root` / `pxe`, `pxe` / `pxe` (wheel), hostname
-  `pxe-freebsd`, DHCP, `sshd` с входом по паролю. El Torito-записи BIOS и UEFI есть.
+- **FreeBSD 15.2**: `freebsd-15.2-autoinstall.iso` пересобран (~437 МБ): снаружи
+  только `/boot` с ядром, загрузчиком и сжатым `root.img.gz`; `loader.conf` грузит
+  `root.img` в память как `md0` (`mdroot_load`, `mdroot_type="md_image"`,
+  `mdroot_name="/boot/root.img"`, `vfs.root.mountfrom="cd9660:/dev/md0"`), что
+  устраняет `mountroot: waiting for device /dev/iso9660/15_2_RELEASE_AMD64_BO...`
+  (error 19) после передачи управления от BIOS/iPXE sanboot. Внутри `root.img` —
+  полный корень live-среды с `/etc/installerconfig` и `/usr/freebsd-dist/` (`MANIFEST`,
+  `kernel.txz`, `base.txz`, SHA-256 сверены с `MANIFEST`), поэтому установка идёт
+  офлайн без интерактивного `mirrorselect`. Внутренние файлы имеют владельца root/gid 0
+  (иначе `login.conf`/`setuid` ломались), `/etc/fstab` внутри — `/dev/md0 / cd9660 ro`.
+  `/etc/installerconfig` сам выбирает первый реальный диск из `sysctl kern.disks`
+  (исключая `md0`, `cd*`, `fd*`, `sg*`) и запускает `scriptedpart <диск>`; создаются
+  `root` / `pxe`, `pxe` / `pxe` (wheel), hostname `pxe-freebsd`, DHCP, `sshd` с входом
+  по паролю. El Torito-записи BIOS и UEFI есть.
 - **GRUB 2 и `;` в cmdline**: `bootmenu.generate_grub2` теперь экранирует `;` как
   `\;` (GRUB трактует его как разделитель команд), тогда как iPXE и PXELINUX
   получают `ds=nocloud-net;s=...` без изменений. Добавлен юнит-тест
@@ -302,5 +310,10 @@
 - **Проверка**: все файлы `/files/*` отдаются с HTTP 200, Range — 206; `boot.ipxe`
   содержит новые пункты; по TFTP `pxelinux.cfg/default` и `boot.ipxe` передают `;`
   как есть, `grub/grub.cfg` и `grub/grub-uefi.cfg` — с `\;`. Вложенных файлов в
-  `data/tftp` (кроме штатных каталогов загрузчиков) нет. Полные QEMU-установки
-  Mint/Ubuntu не запускались из-за нехватки ОЗУ на хосте (нужно 5–6 ГБ).
+  `data/tftp` (кроме штатных каталогов загрузчиков) нет. FreeBSD 15.2 прошёл полную
+  автоматическую установку в QEMU (BIOS, 8 ГиБ диск, 1536 МиБ ОЗУ): разметка `ada0`,
+  проверка SHA-256 и распаковка `kernel.txz`/`base.txz`, создание `root` / `pxe` и
+  `pxe` / `pxe` (wheel), hostname, DHCP, `sshd` и ключи SSH подтверждены на диске после
+  установки; UEFI-загрузка также стартует установку. Финальный ISO проверен по HTTP
+  (полный SHA-256 совпал) и TFTP. Полные QEMU-установки Mint/Ubuntu не запускались
+  из-за нехватки ОЗУ на хосте (нужно 5–6 ГБ).

@@ -1,7 +1,19 @@
 # FreeBSD 15.2 scripted unattended install (/etc/installerconfig внутри ISO).
-# ВНИМАНИЕ: PARTITIONS=DEFAULT стирает первый подходящий диск (в QEMU /dev/ada0 или /dev/vtbd0).
+# ВНИМАНИЕ: стирает первый реальный диск (исключая md0 — корневой образ live-среды).
 # Учётные записи: root / pxe, пользователь pxe / pxe (входит в wheel).
-PARTITIONS=DEFAULT
+TARGET_DISK=
+for disk in $(sysctl -n kern.disks); do
+    case "$disk" in
+        md*|cd*|acd*|fd*|sg*) continue ;;
+    esac
+    TARGET_DISK="$disk"
+    break
+done
+if [ -z "$TARGET_DISK" ]; then
+    echo "No installable disk found" >&2
+    exit 1
+fi
+PARTITIONS="$TARGET_DISK"
 DISTRIBUTIONS="kernel.txz base.txz"
 export PARTITIONS DISTRIBUTIONS
 
